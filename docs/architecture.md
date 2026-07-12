@@ -94,3 +94,10 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **Kill switches on both processes:** the API mounts the middleware only when `APP_ENV != production`, and the inventory service honors the metadata only under the same condition (`DemoConfig.Enabled`) — a compromised or misconfigured client cannot self-DoS a production deployment.
 - **`inventory_slow` deliberately exceeds the deadline:** default 2500ms against a 2000ms per-RPC deadline, so the observed failure is `DEADLINE_EXCEEDED` (the M8 lesson) rather than a slow success. `INVENTORY_DEMO_SLOW_MS` tunes it.
 - **`graphql_partial_error` and non-null propagation:** the stock resolver fails a deterministic half of products (byte-sum of the ID); because `stock: Int!` is non-null, the leaf failure nulls the user subtree while HTTP stays 200 — the errors array with paths is the only client-visible signal, which is exactly the monitoring lesson.
+
+## M10 — Logs and metrics correlation
+
+- **Log correlation via a slog handler wrapper** (`observability.NewLogHandler`): context-aware log calls get `trace_id`/`span_id` from the active span plus `service.name`. Correlation needs no log pipeline — JSON stdout + grep is the lab workflow; shipping logs via OTLP is deliberately out of scope.
+- **Metrics ride the existing OTLP pipe:** a periodic-reader MeterProvider pushes to the collector, which re-exposes Prometheus format on :8889. Installing the global meter provider is all otelhttp/otelgrpc need to start emitting their standard HTTP/RPC metrics.
+- **Custom metrics live where the knowledge lives:** GraphQL operation count/duration/errors in the gqlgen extension (operation name/type labels — schema/client-bounded); `commerce.orders.created|failed` and `commerce.inventory.reservation_failures` in the order tracing decorator, with failures bucketed into five fixed `reason` values. The metric contract test pins both the counters and the no-IDs-in-labels rule.
+- **Access log middleware** sits inside the otelhttp span so every request writes one correlated line; error logs from handlers/resolvers already used context-aware calls and gained correlation for free.

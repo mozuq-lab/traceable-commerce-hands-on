@@ -26,7 +26,8 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(observability.NewLogHandler(
+		slog.NewJSONHandler(os.Stdout, nil), "commerce-inventory"))
 	if err := run(logger); err != nil {
 		logger.Error("inventory server stopped", "error", err)
 		os.Exit(1)

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	// Must match the schema version resource.Default() uses (SDK v1.44 →
@@ -70,6 +72,25 @@ func Setup(ctx context.Context, cfg Config, logger *slog.Logger) (func(context.C
 		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(provider)
+
+	// Metrics (M10): a periodic OTLP push to the collector, which re-exposes
+	// them in Prometheus format. otelhttp/otelgrpc pick the global meter
+	// provider up automatically; custom business metrics use otel.Meter.
+	metricExporter, err := otlpmetricgrpc.New(ctx,
+		otlpmetricgrpc.WithEndpoint(endpoint),
+		otlpmetricgrpc.WithInsecure(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("observability: create OTLP metric exporter: %w", err)
+	}
+	meterProvider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithResource(res),
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter,
+			// Short interval so the lab sees fresh numbers quickly.
+			sdkmetric.WithInterval(5*time.Second))),
+	)
+	otel.SetMeterProvider(meterProvider)
+
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
@@ -85,6 +106,12 @@ func Setup(ctx context.Context, cfg Config, logger *slog.Logger) (func(context.C
 			errs = append(errs, err)
 		}
 		if err := provider.Shutdown(shutdownCtx); err != nil {
+			errs = append(errs, err)
+		}
+		if err := meterProvider.ForceFlush(shutdownCtx); err != nil {
+			errs = append(errs, err)
+		}
+		if err := meterProvider.Shutdown(shutdownCtx); err != nil {
 			errs = append(errs, err)
 		}
 		return errors.Join(errs...)

@@ -35,7 +35,10 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// The observability handler stamps trace_id/span_id on context-aware log
+	// calls — logs and traces share identifiers (M10).
+	logger := slog.New(observability.NewLogHandler(
+		slog.NewJSONHandler(os.Stdout, nil), "commerce-api"))
 	if err := run(logger); err != nil {
 		logger.Error("api server stopped", "error", err)
 		os.Exit(1)
@@ -190,6 +193,7 @@ func run(logger *slog.Logger) error {
 	// the trace-ID and query-count debug headers run inside that span.
 	var handler http.Handler = mux
 	handler = transport.WithDBQueryCount(handler)
+	handler = transport.WithAccessLog(handler, logger)
 	handler = transport.WithTraceID(handler, appEnv != "production")
 	// Failure injection (M9): the scenario switchboard simply is not mounted
 	// in production, so the header has no effect there.

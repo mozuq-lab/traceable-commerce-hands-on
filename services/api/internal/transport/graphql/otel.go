@@ -2,15 +2,35 @@ package graphql
 
 import (
 	"context"
+	"time"
 
 	gql "github.com/99designs/gqlgen/graphql"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	gotrace "go.opentelemetry.io/otel/trace"
 )
 
 const tracerName = "traceable-commerce/services/api/internal/transport/graphql"
+
+// GraphQL operation metrics (M10). Operation name/type are schema/client
+// bounded — safe as labels; anything dynamic is not.
+var (
+	opCount    metric.Int64Counter
+	opDuration metric.Float64Histogram
+	opErrors   metric.Int64Counter
+)
+
+func init() {
+	meter := otel.Meter(tracerName)
+	opCount, _ = meter.Int64Counter("graphql.operation.count",
+		metric.WithDescription("GraphQL operations executed"))
+	opDuration, _ = meter.Float64Histogram("graphql.operation.duration",
+		metric.WithDescription("GraphQL operation duration"), metric.WithUnit("s"))
+	opErrors, _ = meter.Int64Counter("graphql.operation.errors",
+		metric.WithDescription("GraphQL operations whose response contained errors"))
+}
 
 // otelExtension adds GraphQL-aware spans on top of the HTTP server span.
 // /graphql alone is one URL for every workload — without operation-level
@@ -58,13 +78,23 @@ func (e otelExtension) InterceptResponse(ctx context.Context, next gql.ResponseH
 		gotrace.WithAttributes(attrs...))
 	defer span.End()
 
+	started := time.Now()
 	resp := next(ctx)
+
+	metricAttrs := metric.WithAttributes(
+		attribute.String("graphql.operation.type", opType),
+		attribute.String("graphql.operation.name", opName),
+	)
+	opCount.Add(ctx, 1, metricAttrs)
+	opDuration.Record(ctx, time.Since(started).Seconds(), metricAttrs)
+
 	if resp != nil && len(resp.Errors) > 0 {
 		span.SetStatus(codes.Error, "graphql response contains errors")
 		span.SetAttributes(attribute.Int("graphql.errors.count", len(resp.Errors)))
 		for _, gqlErr := range resp.Errors {
 			span.RecordError(gqlErr)
 		}
+		opErrors.Add(ctx, 1, metricAttrs)
 	}
 	return resp
 }

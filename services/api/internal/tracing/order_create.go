@@ -5,15 +5,54 @@ package tracing
 
 import (
 	"context"
+	"errors"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 
+	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
+	"traceable-commerce/services/api/internal/user"
 )
 
 const tracerName = "traceable-commerce/services/api/internal/tracing"
+
+// Business metrics (M10). Labels stay low-cardinality: a bounded failure
+// reason, never user or order IDs (plan 11.2).
+var (
+	ordersCreated       metric.Int64Counter
+	ordersFailed        metric.Int64Counter
+	reservationFailures metric.Int64Counter
+)
+
+func init() {
+	meter := otel.Meter(tracerName)
+	ordersCreated, _ = meter.Int64Counter("commerce.orders.created",
+		metric.WithDescription("Orders created successfully"))
+	ordersFailed, _ = meter.Int64Counter("commerce.orders.failed",
+		metric.WithDescription("Order creation failures by reason"))
+	reservationFailures, _ = meter.Int64Counter("commerce.inventory.reservation_failures",
+		metric.WithDescription("Inventory reservations rejected for insufficient stock"))
+}
+
+// failureReason buckets errors into a bounded label set.
+func failureReason(err error) string {
+	switch {
+	case errors.Is(err, inventory.ErrInsufficientStock):
+		return "insufficient_stock"
+	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, inventory.ErrProductNotFound):
+		return "product_not_found"
+	case errors.Is(err, user.ErrNotFound):
+		return "user_not_found"
+	case errors.Is(err, order.ErrEmptyOrder), errors.Is(err, order.ErrInvalidQuantity):
+		return "invalid_input"
+	default:
+		return "internal"
+	}
+}
 
 // OrderService instruments an order service with business spans. It
 // implements the OrderService interfaces the REST and GraphQL transports
@@ -61,7 +100,13 @@ func (s *OrderService) CreateOrder(ctx context.Context, in order.CreateInput) (o
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "order creation failed")
+		reason := failureReason(err)
+		ordersFailed.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+		if reason == "insufficient_stock" {
+			reservationFailures.Add(ctx, 1)
+		}
 		return order.Order{}, err
 	}
+	ordersCreated.Add(ctx, 1)
 	return created, nil
 }
