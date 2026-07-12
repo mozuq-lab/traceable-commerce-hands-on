@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { answerQuestion, ValidationError } from "../src/assistant.js";
 import { FakeProvider, type ToolResult } from "../src/provider.js";
+import { evaluateAnswer } from "../src/scores.js";
 
 const ORDER_ID = "0d9f7a70-1111-2222-3333-444455556666";
 
@@ -87,5 +88,30 @@ describe("answerQuestion", () => {
 
     await expect(answerQuestion(d, 42)).rejects.toBeInstanceOf(ValidationError);
     await expect(answerQuestion(d, "")).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("M15 final-exam fault: assistant_guessing", () => {
+  it("fabricates a status after tool failure — and the grounding score catches it", async () => {
+    const guessing = {
+      provider: new FakeProvider({ guessOnToolFailure: true }),
+      getOrderStatus: async () => ({ ok: false, reason: "error" }) as const,
+    };
+
+    const result = await answerQuestion(guessing, `注文 ${ORDER_ID} の状態は？`);
+
+    // The fault produces a plausible but ungrounded answer...
+    expect(result.answer).toContain("発送済み");
+
+    // ...which the deterministic evals flag: this is how the learner can
+    // detect the fabrication without reading the code.
+    const scores = evaluateAnswer({
+      answer: result.answer,
+      toolCalls: result.toolCalls,
+      toolResult: { ok: false, reason: "error" },
+      decision: { type: "answer", text: result.answer },
+    });
+    expect(scores.tool_success).toBe(0);
+    expect(scores.status_grounded).toBe(0);
   });
 });

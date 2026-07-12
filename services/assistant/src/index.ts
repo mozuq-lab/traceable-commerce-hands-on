@@ -23,7 +23,13 @@ switch (process.env.LLM_PROVIDER ?? "fake") {
     promptVersion = PROMPT_VERSION;
     break;
   case "fake":
-    provider = new FakeProvider();
+    provider = new FakeProvider({
+      // M15 final exam (scripts/final-exam.sh): the assistant starts
+      // guessing after failed tool calls. Never active in production.
+      guessOnToolFailure:
+        process.env.FINAL_FAULT === "assistant_guessing" &&
+        process.env.APP_ENV !== "production",
+    });
     promptVersion = "fake-v1";
     break;
   default:

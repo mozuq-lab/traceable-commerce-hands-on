@@ -12,10 +12,10 @@ MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
 WITH_ENV := set -o allexport; source .env 2>/dev/null || true; set +o allexport;
 
-.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3
+.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3 docker-build tf-init tf-fmt tf-validate tf-plan tf-apply tf-destroy
 
 help:
-	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3"
+	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3 docker-build tf-init tf-fmt tf-validate tf-plan tf-apply tf-destroy"
 
 # Learner Gap G1: replace the DataLoader batch function with the exercise
 # stub. Tests in services/api/graph/loader go red; implement until green.
@@ -135,3 +135,45 @@ down:
 smoke:
 	$(WITH_ENV) \
 	./scripts/smoke.sh
+
+# ---- M14: containers and Terraform-in-Docker ------------------------------
+# Terraform runs inside a pinned container; no local install is required.
+# init/fmt/validate need no AWS credentials; plan/apply/destroy read them
+# from ~/.aws (mounted read-only) or AWS_* environment variables.
+IMAGE_TAG ?= m14
+TF_IMAGE := hashicorp/terraform:1.9.8
+TF_DIR := infra/aws
+AWS_MOUNT := $(if $(wildcard $(HOME)/.aws),-v $(HOME)/.aws:/root/.aws:ro,)
+TF := docker run --rm \
+	-v $(CURDIR)/$(TF_DIR):/workspace -w /workspace \
+	$(AWS_MOUNT) \
+	-e AWS_PROFILE -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+	$(TF_IMAGE)
+TF_TTY := docker run --rm -it \
+	-v $(CURDIR)/$(TF_DIR):/workspace -w /workspace \
+	$(AWS_MOUNT) \
+	-e AWS_PROFILE -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+	$(TF_IMAGE)
+
+docker-build:
+	docker build -f $(API_DIR)/Dockerfile -t traceable-commerce/api:$(IMAGE_TAG) .
+	docker build -f $(INVENTORY_DIR)/Dockerfile -t traceable-commerce/inventory:$(IMAGE_TAG) .
+	docker build -f $(ASSISTANT_DIR)/Dockerfile -t traceable-commerce/assistant:$(IMAGE_TAG) .
+
+tf-init:
+	$(TF) init
+
+tf-fmt:
+	$(TF) fmt -recursive
+
+tf-validate:
+	$(TF) validate
+
+tf-plan:
+	$(TF) plan
+
+tf-apply:
+	$(TF_TTY) apply
+
+tf-destroy:
+	$(TF_TTY) destroy

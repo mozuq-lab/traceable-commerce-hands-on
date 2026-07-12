@@ -122,6 +122,13 @@ func run(logger *slog.Logger) error {
 			}
 			timeout = time.Duration(ms) * time.Millisecond
 		}
+		// M15 final exam: an unreasonably tight deadline planted by
+		// scripts/final-exam.sh (checked after env parsing so the fault
+		// always wins). 1ms is below even a localhost round trip, so the
+		// failure is deterministic.
+		if os.Getenv("FINAL_FAULT") == "inventory_deadline" && appEnv != "production" {
+			timeout = time.Millisecond
+		}
 		conn, err := grpc.NewClient(addr,
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			// Client spans + W3C trace context in gRPC metadata.
@@ -174,10 +181,18 @@ func run(logger *slog.Logger) error {
 		},
 		logger,
 	)
+	// FINAL_FAULT plants the M15 final-exam failure. It is set by
+	// scripts/final-exam.sh, ignored in production, and the learner is not
+	// supposed to read this code before finishing the investigation.
+	finalFault := os.Getenv("FINAL_FAULT")
+	if appEnv == "production" {
+		finalFault = ""
+	}
+
 	// DATALOADER_ENABLED batches OrderItem.product loads per request (M5).
 	// Off = the intentional naive N+1 path from M4.
 	graphqlHandler := gqlServer
-	if os.Getenv("DATALOADER_ENABLED") == "true" {
+	if os.Getenv("DATALOADER_ENABLED") == "true" && finalFault != "n_plus_one_regression" {
 		graphqlHandler = loader.Middleware(catalogService, gqlServer)
 	}
 	mux.Handle("POST /graphql", graphqlHandler)

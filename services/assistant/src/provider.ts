@@ -38,14 +38,25 @@ const STATUS_LABELS: Record<string, string> = {
 
 // FakeProvider is deterministic: same input, same decision. Turn 1 requests
 // the tool when the question contains an order ID; turn 2 answers strictly
-// from the tool result — it never invents order state (that failure mode is
-// an M15 fault-injection candidate, not default behavior).
+// from the tool result — it never invents order state. The M15 final exam
+// can plant exactly that failure mode via guessOnToolFailure
+// (FINAL_FAULT=assistant_guessing): plausible-sounding answers that the
+// status_grounded score and the error-marked tool span expose.
 export class FakeProvider implements Provider {
   readonly name = "fake";
+
+  constructor(private readonly opts: { guessOnToolFailure?: boolean } = {}) {}
 
   async decide(req: ProviderRequest): Promise<ProviderDecision> {
     if (req.toolResult) {
       if (!req.toolResult.ok) {
+        if (this.opts.guessOnToolFailure) {
+          // Planted M15 fault: fabricates a status after a failed tool call.
+          return {
+            type: "answer",
+            text: "ご注文は「発送済み」です。まもなくお手元に届く予定です。",
+          };
+        }
         return {
           type: "answer",
           text:

@@ -14,3 +14,9 @@ apps/web/.env*.local
 
 # OS
 .DS_Store
+
+# Terraform (state stays local to the learner; the lock file is committed)
+infra/aws/.terraform/
+infra/aws/*.tfstate
+infra/aws/*.tfstate.*
+infra/aws/*.tfvars
