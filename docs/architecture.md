@@ -70,3 +70,10 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **Server span naming:** `otelhttp` v0.69 removed `WithRouteTag`, so a small middleware asks the ServeMux for the matched pattern (`mux.Handler(r)`) and renames the server span to it (e.g. `GET /rest/users/{userId}`) plus `http.route`. Patterns are templates — low cardinality by construction.
 - **`X-Trace-ID` is now real:** the middleware reads the active span's trace ID (random fallback only if telemetry is off), and the dashboard links straight to `NEXT_PUBLIC_JAEGER_UI_URL/trace/<id>`.
 - **`dashboard.view` placement:** on `Query.user` — the schema-documented dashboard entry point. REST mode intentionally has no equivalent: three requests = three separate traces, which is itself the lesson.
+
+## M7 — GraphQL-specific observability
+
+- **A hand-written gqlgen extension (`otelExtension`)** instead of a contrib package: `InterceptResponse` opens one span per operation (fixed names `GraphQL query`/`GraphQL mutation`; operation name/type as attributes) and records response `errors` — status Error, `graphql.errors.count`, exception events — even though HTTP stays 200. `InterceptField` spans only real resolvers (`fc.IsResolver`), named `resolver <Object>.<field>` (schema-bounded cardinality), with a skip-list for trivial resolvers (`Order.status`).
+- **Document recording is opt-in** (`GRAPHQL_TRACE_DOCUMENT`): raw documents can embed user input, so the default follows plan 11.3 (OFF).
+- **Complexity limit** via gqlgen's `extension.FixedComplexityLimit` (`GRAPHQL_COMPLEXITY_LIMIT`, default 200): rejects deep/wide queries before execution with `COMPLEXITY_LIMIT_EXCEEDED`, giving the lab its "validation-stage failure" scenario.
+- **`NewServer` takes a Config struct** (introspection, complexity, document tracing) instead of a growing list of booleans.

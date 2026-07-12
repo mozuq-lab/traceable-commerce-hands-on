@@ -119,7 +119,7 @@ func newGraphQLServer(t *testing.T, r *graph.Resolver) *httptest.Server {
 	t.Helper()
 	handler := graphqltransport.NewServer(
 		graph.NewExecutableSchema(graph.Config{Resolvers: r}),
-		false,
+		graphqltransport.Config{},
 		slog.New(slog.DiscardHandler),
 	)
 	mux := http.NewServeMux()

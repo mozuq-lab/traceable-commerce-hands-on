@@ -114,9 +114,21 @@ func run(logger *slog.Logger) error {
 	// Playground (and with it, introspection) must be explicitly enabled and
 	// is force-disabled in production (plan M3: production kill switch).
 	playgroundEnabled := os.Getenv("GRAPHQL_PLAYGROUND_ENABLED") == "true" && appEnv != "production"
+	complexityLimit := 200
+	if raw := os.Getenv("GRAPHQL_COMPLEXITY_LIMIT"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("invalid GRAPHQL_COMPLEXITY_LIMIT %q: %w", raw, err)
+		}
+		complexityLimit = parsed
+	}
 	gqlServer := graphqltransport.NewServer(
 		graph.NewExecutableSchema(graph.Config{Resolvers: resolver}),
-		playgroundEnabled,
+		graphqltransport.Config{
+			EnableIntrospection: playgroundEnabled,
+			ComplexityLimit:     complexityLimit,
+			TraceDocument:       os.Getenv("GRAPHQL_TRACE_DOCUMENT") == "true",
+		},
 		logger,
 	)
 	// DATALOADER_ENABLED batches OrderItem.product loads per request (M5).

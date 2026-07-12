@@ -17,17 +17,36 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
+type Config struct {
+	// EnableIntrospection follows the playground flag: a production-like
+	// configuration exposes neither.
+	EnableIntrospection bool
+	// ComplexityLimit rejects excessively deep/wide queries before
+	// execution. <=0 disables the limit.
+	ComplexityLimit int
+	// TraceDocument records the raw GraphQL document on the operation span.
+	// Default OFF (plan 11.3): documents may embed user input.
+	TraceDocument bool
+}
+
 // NewServer builds the /graphql handler. POST is the only transport: the lab
 // teaches one explicit request shape, and GET-with-query-string would invite
-// queries in access logs. Introspection follows the playground flag so a
-// production-like configuration exposes neither.
-func NewServer(es gql.ExecutableSchema, enableIntrospection bool, logger *slog.Logger) http.Handler {
+// queries in access logs.
+func NewServer(es gql.ExecutableSchema, cfg Config, logger *slog.Logger) http.Handler {
 	srv := handler.New(es)
 	srv.AddTransport(transport.POST{})
 	srv.SetQueryCache(lru.New[*ast.QueryDocument](100))
-	if enableIntrospection {
+	if cfg.EnableIntrospection {
 		srv.Use(extension.Introspection{})
 	}
+	if cfg.ComplexityLimit > 0 {
+		srv.Use(extension.FixedComplexityLimit(cfg.ComplexityLimit))
+	}
+	srv.Use(otelExtension{
+		traceDocument: cfg.TraceDocument,
+		// Order.status is a pure enum conversion — a span would be noise.
+		skipFields: map[string]bool{"Order.status": true},
+	})
 	srv.SetErrorPresenter(func(ctx context.Context, err error) *gqlerror.Error {
 		presented := gql.DefaultErrorPresenter(ctx, err)
 		if presented.Extensions == nil {

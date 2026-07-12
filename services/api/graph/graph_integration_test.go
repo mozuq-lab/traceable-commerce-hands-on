@@ -85,7 +85,7 @@ func newGQLFixture(t *testing.T) gqlFixture {
 	}
 	handler := graphqltransport.NewServer(
 		graph.NewExecutableSchema(graph.Config{Resolvers: resolver}),
-		false,
+		graphqltransport.Config{},
 		slog.New(slog.DiscardHandler),
 	)
 	mux := http.NewServeMux()
