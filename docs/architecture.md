@@ -77,3 +77,13 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **Document recording is opt-in** (`GRAPHQL_TRACE_DOCUMENT`): raw documents can embed user input, so the default follows plan 11.3 (OFF).
 - **Complexity limit** via gqlgen's `extension.FixedComplexityLimit` (`GRAPHQL_COMPLEXITY_LIMIT`, default 200): rejects deep/wide queries before execution with `COMPLEXITY_LIMIT_EXCEEDED`, giving the lab its "validation-stage failure" scenario.
 - **`NewServer` takes a Config struct** (introspection, complexity, document tracing) instead of a growing list of booleans.
+
+## M8 — Inventory behind gRPC
+
+- **Codegen with buf (v2 config) + pinned protoc plugins:** `proto/` is its own Go module whose go.mod `tool` directives pin `buf`, `protoc-gen-go`, and `protoc-gen-go-grpc`; `buf.gen.yaml` invokes them via `go tool`, so generation is reproducible without any system-installed protoc. Generated code is committed and drift-checked in CI.
+- **Shared contract module:** both services import `traceable-commerce/proto` through a local `replace` directive (works in and out of the go.work workspace, including per-module CI builds).
+- **The inventory service owns its data access:** `services/inventory/internal/postgres` reproduces the M1 reservation semantics (all-or-nothing, canonical lock order) rather than importing the API's internals — the whole point of the extraction is that the services share a contract, not code. Both talk to the same Postgres for lab simplicity.
+- **Status mapping:** domain→gRPC on the server (`NotFound`, `FailedPrecondition` for insufficient stock, `InvalidArgument` for bad requests, `Internal` with masked message) and gRPC→domain in the API's `inventorygrpc.Client`, so `errors.Is` checks in transports behave identically in both INVENTORY_MODEs.
+- **Deadlines, no retries:** every RPC gets a `context.WithTimeout` (`INVENTORY_GRPC_TIMEOUT_MS`, default 2s). Retries are deliberately absent: reservations are not idempotent and a blind retry after a timeout could double-reserve (M8 acceptance criteria forbids unbounded retries).
+- **Tracing:** otelgrpc stats handlers on both ends (client span in commerce-api, server span in commerce-inventory) propagate W3C trace context in gRPC metadata; verified end-to-end in Jaeger with both services in one trace.
+- **Process model:** the inventory binary joins `make up-core` as a local process (per the M0 decision), serving gRPC on 50051 plus a plain HTTP healthz for the smoke test.

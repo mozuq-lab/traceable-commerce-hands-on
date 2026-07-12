@@ -5,6 +5,7 @@ API_DIR := services/api
 INVENTORY_DIR := services/inventory
 WEB_DIR := apps/web
 E2E_DIR := tests/e2e
+PROTO_DIR := proto
 RUN_DIR := .run
 MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
@@ -38,12 +39,13 @@ bootstrap:
 	cd $(E2E_DIR) && npm install && npx playwright install chromium
 	go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 
-# Regenerates gqlgen execution code from graph/schema.graphqls and the
-# TypeScript client types from the same schema. Generated files are committed;
-# CI fails if they drift from the schema.
+# Regenerates gqlgen execution code from graph/schema.graphqls, the
+# TypeScript client types from the same schema, and the protobuf/gRPC code
+# from proto/. Generated files are committed; CI fails if they drift.
 generate:
 	cd $(API_DIR) && go tool gqlgen generate
 	cd $(WEB_DIR) && npm run codegen
+	cd $(PROTO_DIR) && go tool buf generate
 
 migrate-up:
 	$(WITH_ENV) \
@@ -64,6 +66,7 @@ fmt:
 lint:
 	cd $(API_DIR) && go vet ./... && test -z "$$(gofmt -l .)"
 	cd $(INVENTORY_DIR) && go vet ./... && test -z "$$(gofmt -l .)"
+	cd $(PROTO_DIR) && go vet ./... && go tool buf lint
 	cd $(WEB_DIR) && npm run lint
 
 test:
@@ -92,6 +95,9 @@ up-core:
 	docker compose up -d postgres otel-collector jaeger
 	mkdir -p $(RUN_DIR)
 	cd $(API_DIR) && go build -o ../../$(RUN_DIR)/api ./cmd/api
+	cd $(INVENTORY_DIR) && go build -o ../../$(RUN_DIR)/inventory ./cmd/inventory
+	( $(WITH_ENV) \
+	  ./$(RUN_DIR)/inventory > $(RUN_DIR)/inventory.log 2>&1 & echo $$! > $(RUN_DIR)/inventory.pid )
 	( $(WITH_ENV) \
 	  ./$(RUN_DIR)/api > $(RUN_DIR)/api.log 2>&1 & echo $$! > $(RUN_DIR)/api.pid )
 	( $(WITH_ENV) \
@@ -101,6 +107,7 @@ up-core:
 
 down:
 	-kill $$(cat $(RUN_DIR)/api.pid 2>/dev/null) 2>/dev/null || true
+	-kill $$(cat $(RUN_DIR)/inventory.pid 2>/dev/null) 2>/dev/null || true
 	-kill $$(cat $(RUN_DIR)/web.pid 2>/dev/null) 2>/dev/null || true
 	rm -rf $(RUN_DIR)
 	docker compose down

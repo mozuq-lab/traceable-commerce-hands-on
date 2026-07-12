@@ -1,0 +1,10 @@
+# buf v2 module config — `go tool buf generate` from this directory.
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [services/api, services/inventory]
+        module: [services/api, services/inventory, proto]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -94,6 +94,9 @@ jobs:
       - name: Regenerate gqlgen code
         working-directory: services/api
         run: go tool gqlgen generate
+      - name: Regenerate protobuf code
+        working-directory: proto
+        run: go tool buf generate
       - name: Regenerate TypeScript client types
         working-directory: apps/web
         run: npm ci && npm run codegen

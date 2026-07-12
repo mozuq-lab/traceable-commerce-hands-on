@@ -13,12 +13,16 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"traceable-commerce/services/api/graph"
 	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
+	"traceable-commerce/services/api/internal/inventorygrpc"
 	"traceable-commerce/services/api/internal/observability"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/persistence/postgres"
@@ -92,7 +96,42 @@ func run(logger *slog.Logger) error {
 
 	userService := user.NewService(postgres.NewUserRepository(pool))
 	catalogService := catalog.NewService(productRepo)
-	inventoryClient := inventory.NewLocalInventoryClient(postgres.NewInventoryRepository(pool))
+
+	// INVENTORY_MODE swaps the Inventory implementation behind the same
+	// domain interface: in-process module (local) or the gRPC service
+	// (grpc). Order logic and the GraphQL schema are untouched either way.
+	var inventoryClient inventory.Inventory
+	switch mode := os.Getenv("INVENTORY_MODE"); mode {
+	case "", "local":
+		inventoryClient = inventory.NewLocalInventoryClient(postgres.NewInventoryRepository(pool))
+		logger.Info("inventory mode", "mode", "local")
+	case "grpc":
+		addr := os.Getenv("INVENTORY_GRPC_ADDR")
+		if addr == "" {
+			addr = "localhost:50051"
+		}
+		timeout := inventorygrpc.DefaultTimeout
+		if raw := os.Getenv("INVENTORY_GRPC_TIMEOUT_MS"); raw != "" {
+			ms, err := strconv.Atoi(raw)
+			if err != nil {
+				return fmt.Errorf("invalid INVENTORY_GRPC_TIMEOUT_MS %q: %w", raw, err)
+			}
+			timeout = time.Duration(ms) * time.Millisecond
+		}
+		conn, err := grpc.NewClient(addr,
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			// Client spans + W3C trace context in gRPC metadata.
+			grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		)
+		if err != nil {
+			return fmt.Errorf("dial inventory service: %w", err)
+		}
+		defer conn.Close()
+		inventoryClient = inventorygrpc.New(conn, timeout)
+		logger.Info("inventory mode", "mode", "grpc", "addr", addr, "timeout", timeout.String())
+	default:
+		return fmt.Errorf("invalid INVENTORY_MODE %q (want local or grpc)", mode)
+	}
 	// The tracing decorator adds the order.create business span (G2) around
 	// the domain service, which stays OpenTelemetry-free.
 	orderService := tracing.NewOrderService(order.NewService(
