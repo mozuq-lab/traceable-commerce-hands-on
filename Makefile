@@ -23,8 +23,12 @@ bootstrap:
 	cd $(E2E_DIR) && npm install && npx playwright install chromium
 	go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 
+# Regenerates gqlgen execution code from graph/schema.graphqls and the
+# TypeScript client types from the same schema. Generated files are committed;
+# CI fails if they drift from the schema.
 generate:
-	@echo "no code generation configured yet (added starting M3/M8)"
+	cd $(API_DIR) && go tool gqlgen generate
+	cd $(WEB_DIR) && npm run codegen
 
 migrate-up:
 	$(WITH_ENV) \

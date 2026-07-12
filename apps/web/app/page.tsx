@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import DashboardView from "../components/DashboardView";
+import { loadDashboardGraphql } from "../lib/graphql/client";
 import { listUsers, loadDashboardRest } from "../lib/rest";
 import type { DashboardResult, UserSummary } from "../lib/types";
 import styles from "./page.module.css";
@@ -48,9 +49,10 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      // GraphQL mode arrives in M3; the selector already exists so the lab
-      // can compare both modes on the same screen.
-      const loaded = await loadDashboardRest(apiBaseUrl, userId);
+      const loaded =
+        mode === "graphql"
+          ? await loadDashboardGraphql(apiBaseUrl, userId)
+          : await loadDashboardRest(apiBaseUrl, userId);
       setResult(loaded);
     } catch (err) {
       setResult(null);
@@ -81,9 +83,16 @@ export default function Home() {
           />
           REST
         </label>
-        <label className={styles.disabledOption}>
-          <input type="radio" name="mode" value="graphql" disabled data-testid="mode-graphql" />
-          GraphQL（M3で追加予定）
+        <label>
+          <input
+            type="radio"
+            name="mode"
+            value="graphql"
+            checked={mode === "graphql"}
+            onChange={() => setMode("graphql")}
+            data-testid="mode-graphql"
+          />
+          GraphQL
         </label>
       </fieldset>
 

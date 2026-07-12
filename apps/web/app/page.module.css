@@ -16,10 +16,6 @@
   margin-right: 1rem;
 }
 
-.disabledOption {
-  color: #999;
-}
-
 .error {
   color: #b00020;
   border: 1px solid #b00020;

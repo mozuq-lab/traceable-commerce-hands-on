@@ -11,11 +11,13 @@ import (
 	"syscall"
 	"time"
 
+	"traceable-commerce/services/api/graph"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/persistence/postgres"
 	"traceable-commerce/services/api/internal/transport"
+	graphqltransport "traceable-commerce/services/api/internal/transport/graphql"
 	"traceable-commerce/services/api/internal/transport/rest"
 	"traceable-commerce/services/api/internal/user"
 )
@@ -56,6 +58,25 @@ func run(logger *slog.Logger) error {
 	rest.New(userService, orderService, catalogService, inventoryClient, logger).Register(mux)
 
 	appEnv := os.Getenv("APP_ENV")
+
+	resolver := &graph.Resolver{
+		Users:     userService,
+		Orders:    orderService,
+		Catalog:   catalogService,
+		Inventory: inventoryClient,
+	}
+	// Playground (and with it, introspection) must be explicitly enabled and
+	// is force-disabled in production (plan M3: production kill switch).
+	playgroundEnabled := os.Getenv("GRAPHQL_PLAYGROUND_ENABLED") == "true" && appEnv != "production"
+	gqlServer := graphqltransport.NewServer(
+		graph.NewExecutableSchema(graph.Config{Resolvers: resolver}),
+		playgroundEnabled,
+		logger,
+	)
+	mux.Handle("POST /graphql", gqlServer)
+	if playgroundEnabled {
+		mux.Handle("GET /graphql", graphqltransport.PlaygroundHandler())
+	}
 	corsOrigin := os.Getenv("CORS_ALLOWED_ORIGIN")
 	if corsOrigin == "" {
 		corsOrigin = "http://localhost:3000"

@@ -40,10 +40,16 @@ scripts/               Smoke test and demo scripts
 `make up-core` のあと `http://localhost:3000/` を開くと、ユーザーダッシュボードの学習画面が表示される。
 
 1. ユーザーを選んで「ダッシュボードを表示」を押す。
-2. 取得モード（REST / GraphQL）ごとに、HTTPリクエスト数・合計バイト数・所要時間・Trace ID が表示される。
-3. 対応する演習は `docs/labs/` を参照（M2: `m2-rest-dashboard.md`）。
+2. 取得モード（REST / GraphQL）ごとに、HTTPリクエスト数・合計バイト数・所要時間・Trace ID が表示される。RESTは3リクエスト、GraphQLは名前付きoperation `UserDashboard` の1リクエストで同じ画面を取得する。
+3. 対応する演習は `docs/labs/` を参照（M2: `m2-rest-dashboard.md`、M3: `m3-graphql-vs-rest.md`）。
 
 `X-Trace-ID` はM6まではデバッグ用のランダム値で、OpenTelemetry導入後に本物のTrace IDへ置き換わる。
+
+## GraphQL
+
+- エンドポイントは `POST /graphql`。学習用クエリは必ずoperation nameを付ける（例: `UserDashboard`, `CreateOrder`）。
+- GraphQL Playgroundは `.env` の `GRAPHQL_PLAYGROUND_ENABLED=true` で `GET /graphql` に表示される（`APP_ENV=production` では強制無効）。M3より前に作成した `.env` にはこのキーが無いため、必要なら `.env.example` を参考に追記する。
+- スキーマは `services/api/graph/schema.graphqls` が唯一の情報源で、Goの実行コード（gqlgen）とTypeScript型（GraphQL Code Generator）を `make generate` で再生成する。生成物はコミットする。
 
 ## チェックポイントの復帰方法
 

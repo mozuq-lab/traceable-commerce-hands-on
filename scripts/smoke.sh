@@ -15,8 +15,20 @@ check() {
   fi
 }
 
+check_graphql() {
+  local url="http://localhost:${API_PORT}/graphql"
+  if curl --silent --fail --max-time 5 -X POST -H 'Content-Type: application/json' \
+    -d '{"operationName":"Ping","query":"query Ping { __typename }"}' "$url" | grep -q '"data"'; then
+    echo "OK   GraphQL endpoint ($url)"
+  else
+    echo "FAIL GraphQL endpoint ($url)" >&2
+    exit 1
+  fi
+}
+
 check "API healthz" "http://localhost:${API_PORT}/healthz"
 check "API REST users" "http://localhost:${API_PORT}/rest/users"
+check_graphql
 check "Web home page" "http://localhost:${WEB_PORT}/"
 check "Jaeger UI" "http://localhost:${JAEGER_UI_PORT}/"
 

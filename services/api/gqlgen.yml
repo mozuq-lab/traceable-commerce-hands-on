@@ -1,0 +1,55 @@
+# gqlgen configuration — schema-first (graph/schema.graphqls is the source of
+# truth). GraphQL types bind directly to domain structs; struct fields that
+# are not schema fields (e.g. user.User.Email) are unreachable by clients.
+schema:
+  - graph/schema.graphqls
+
+exec:
+  filename: graph/generated.go
+  package: graph
+
+model:
+  filename: graph/model/models_gen.go
+  package: model
+
+resolver:
+  layout: follow-schema
+  dir: graph
+  package: graph
+  filename_template: "{name}.resolvers.go"
+
+models:
+  ID:
+    model:
+      - github.com/99designs/gqlgen/graphql.ID
+  Int:
+    model:
+      - github.com/99designs/gqlgen/graphql.Int
+      - github.com/99designs/gqlgen/graphql.Int64
+      - github.com/99designs/gqlgen/graphql.Int32
+  DateTime:
+    model: github.com/99designs/gqlgen/graphql.Time
+  User:
+    model: traceable-commerce/services/api/internal/user.User
+    fields:
+      orders:
+        resolver: true
+  Order:
+    model: traceable-commerce/services/api/internal/order.Order
+    fields:
+      status:
+        resolver: true
+  OrderItem:
+    model: traceable-commerce/services/api/internal/order.Item
+    fields:
+      unitPrice:
+        fieldName: UnitPriceCents
+      product:
+        resolver: true
+  Product:
+    model: traceable-commerce/services/api/internal/catalog.Product
+    fields:
+      price:
+        fieldName: PriceCents
+      stock:
+        resolver: true

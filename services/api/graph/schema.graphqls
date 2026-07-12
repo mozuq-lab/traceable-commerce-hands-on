@@ -1,0 +1,72 @@
+# The GraphQL contract (plan section 8). This schema is the single source of
+# truth: Go execution code (gqlgen) and TypeScript client types (GraphQL Code
+# Generator) are both generated from it. Fields absent here — users.email,
+# orders.user_id, inventory.reserved_quantity — simply do not exist for
+# clients, no matter what the database rows contain.
+
+"An RFC 3339 timestamp, e.g. 2026-07-12T09:30:00Z."
+scalar DateTime
+
+type Query {
+  "Fetch one user, the dashboard's entry point. Null when the ID is unknown."
+  user(id: ID!): User
+  "Fetch one product. Null when the ID is unknown."
+  product(id: ID!): Product
+}
+
+type Mutation {
+  "Create an order, reserving inventory for every item."
+  createOrder(input: CreateOrderInput!): CreateOrderPayload!
+}
+
+type User {
+  id: ID!
+  name: String!
+  points: Int!
+  "The user's most recent orders, newest first. Capped at 20."
+  orders(first: Int = 3): [Order!]!
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  SHIPPED
+  CANCELLED
+}
+
+type Order {
+  id: ID!
+  status: OrderStatus!
+  createdAt: DateTime!
+  items: [OrderItem!]!
+}
+
+type OrderItem {
+  quantity: Int!
+  "Price per unit in cents at the time the order was placed."
+  unitPrice: Int!
+  product: Product!
+}
+
+type Product {
+  id: ID!
+  name: String!
+  "Current catalog price in cents."
+  price: Int!
+  "Units currently available (reservations already subtracted)."
+  stock: Int!
+}
+
+input CreateOrderItemInput {
+  productId: ID!
+  quantity: Int!
+}
+
+input CreateOrderInput {
+  userId: ID!
+  items: [CreateOrderItemInput!]!
+}
+
+type CreateOrderPayload {
+  order: Order!
+}
