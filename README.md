@@ -12,6 +12,8 @@ A hands-on learning environment for REST, GraphQL, gRPC, OpenTelemetry, distribu
 
 ```sh
 make bootstrap   # install Go and npm dependencies, create .env from .env.example
+make migrate-up  # apply Postgres schema migrations
+make seed        # load demo users, products, and orders
 make up-core     # start Postgres, OTel Collector, Jaeger, the API, and the web app
 make smoke       # verify health endpoints and Jaeger UI respond
 make down        # stop everything

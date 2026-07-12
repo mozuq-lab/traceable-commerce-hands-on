@@ -1,0 +1,185 @@
+package order_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/inventory"
+	"traceable-commerce/services/api/internal/order"
+)
+
+type fakeOrderRepo struct {
+	createCalled bool
+	createErr    error
+	created      order.Order
+}
+
+func (f *fakeOrderRepo) Create(ctx context.Context, o order.Order) (order.Order, error) {
+	f.createCalled = true
+	if f.createErr != nil {
+		return order.Order{}, f.createErr
+	}
+	o.ID = "created-order-id"
+	f.created = o
+	return o, nil
+}
+
+func (f *fakeOrderRepo) GetByID(ctx context.Context, id string) (order.Order, error) {
+	return order.Order{}, order.ErrNotFound
+}
+
+func (f *fakeOrderRepo) ListByUserID(ctx context.Context, userID string, limit int) ([]order.Order, error) {
+	return nil, nil
+}
+
+type fakeCatalogRepo struct {
+	products map[string]catalog.Product
+}
+
+func (f *fakeCatalogRepo) GetByID(ctx context.Context, id string) (catalog.Product, error) {
+	p, ok := f.products[id]
+	if !ok {
+		return catalog.Product{}, catalog.ErrNotFound
+	}
+	return p, nil
+}
+
+func (f *fakeCatalogRepo) ListByIDs(ctx context.Context, ids []string) ([]catalog.Product, error) {
+	var out []catalog.Product
+	for _, id := range ids {
+		if p, ok := f.products[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+type fakeInventory struct {
+	reserveErr    error
+	releaseErr    error
+	reserveCalled bool
+	releaseCalled bool
+	reservedItems []inventory.ReservationItem
+	releasedItems []inventory.ReservationItem
+}
+
+func (f *fakeInventory) GetStock(ctx context.Context, productID string) (inventory.Stock, error) {
+	return inventory.Stock{}, nil
+}
+
+func (f *fakeInventory) Reserve(ctx context.Context, items []inventory.ReservationItem) error {
+	f.reserveCalled = true
+	f.reservedItems = items
+	return f.reserveErr
+}
+
+func (f *fakeInventory) Release(ctx context.Context, items []inventory.ReservationItem) error {
+	f.releaseCalled = true
+	f.releasedItems = items
+	return f.releaseErr
+}
+
+func newTestService(catalogRepo *fakeCatalogRepo, inv *fakeInventory, orders *fakeOrderRepo) *order.Service {
+	return order.NewService(orders, catalogRepo, inv)
+}
+
+func TestCreateOrder_Success(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{}
+	svc := newTestService(catalogRepo, inv, orders)
+
+	got, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 2}},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if !inv.reserveCalled {
+		t.Fatal("expected Reserve to be called")
+	}
+	if !orders.createCalled {
+		t.Fatal("expected order repository Create to be called")
+	}
+	if got.Status != order.StatusPending {
+		t.Fatalf("expected pending status, got %s", got.Status)
+	}
+	if len(got.Items) != 1 || got.Items[0].UnitPriceCents != 1000 {
+		t.Fatalf("unexpected items: %+v", got.Items)
+	}
+}
+
+func TestCreateOrder_InsufficientStock(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{reserveErr: inventory.ErrInsufficientStock}
+	orders := &fakeOrderRepo{}
+	svc := newTestService(catalogRepo, inv, orders)
+
+	_, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 99}},
+	})
+	if !errors.Is(err, inventory.ErrInsufficientStock) {
+		t.Fatalf("expected ErrInsufficientStock, got %v", err)
+	}
+	if orders.createCalled {
+		t.Fatal("order repository Create must not be called when reservation fails")
+	}
+}
+
+func TestCreateOrder_ReleasesReservationWhenOrderPersistenceFails(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{createErr: errors.New("boom")}
+	svc := newTestService(catalogRepo, inv, orders)
+
+	_, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 1}},
+	})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !inv.releaseCalled {
+		t.Fatal("expected Release to be called to compensate for the failed order creation")
+	}
+	if len(inv.releasedItems) != 1 || inv.releasedItems[0].ProductID != "p1" {
+		t.Fatalf("unexpected released items: %+v", inv.releasedItems)
+	}
+}
+
+func TestCreateOrder_UnknownProduct(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{}
+	svc := newTestService(catalogRepo, inv, orders)
+
+	_, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "missing", Quantity: 1}},
+	})
+	if !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("expected catalog.ErrNotFound, got %v", err)
+	}
+	if inv.reserveCalled {
+		t.Fatal("Reserve must not be called for an unknown product")
+	}
+}
+
+func TestCreateOrder_EmptyItems(t *testing.T) {
+	svc := newTestService(&fakeCatalogRepo{products: map[string]catalog.Product{}}, &fakeInventory{}, &fakeOrderRepo{})
+
+	_, err := svc.CreateOrder(context.Background(), order.CreateInput{UserID: "u1"})
+	if !errors.Is(err, order.ErrEmptyOrder) {
+		t.Fatalf("expected ErrEmptyOrder, got %v", err)
+	}
+}
