@@ -11,10 +11,10 @@ MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
 WITH_ENV := set -o allexport; source .env 2>/dev/null || true; set +o allexport;
 
-.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2
+.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2
 
 help:
-	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2"
+	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2"
 
 # Learner Gap G1: replace the DataLoader batch function with the exercise
 # stub. Tests in services/api/graph/loader go red; implement until green.
@@ -91,8 +91,14 @@ test-e2e:
 		|| { echo "Web app is not responding. Run 'make up-core' first."; exit 1; }
 	cd $(E2E_DIR) && npx playwright test
 
+# Optional observability-plus stack (M11): same OTLP input fanned out to
+# Jaeger AND Tempo, with Grafana (:3001) and Prometheus (:9090) on top.
+up-plus: EXTRA_COMPOSE_SERVICES := tempo prometheus grafana
+up-plus: COLLECTOR_CONFIG_PATH := /etc/otel-collector-plus.yaml
+up-plus: up-core
+
 up-core:
-	docker compose up -d postgres otel-collector jaeger
+	COLLECTOR_CONFIG_PATH=$(COLLECTOR_CONFIG_PATH) docker compose up -d postgres otel-collector jaeger $(EXTRA_COMPOSE_SERVICES)
 	mkdir -p $(RUN_DIR)
 	cd $(API_DIR) && go build -o ../../$(RUN_DIR)/api ./cmd/api
 	cd $(INVENTORY_DIR) && go build -o ../../$(RUN_DIR)/inventory ./cmd/inventory
@@ -110,7 +116,7 @@ down:
 	-kill $$(cat $(RUN_DIR)/inventory.pid 2>/dev/null) 2>/dev/null || true
 	-kill $$(cat $(RUN_DIR)/web.pid 2>/dev/null) 2>/dev/null || true
 	rm -rf $(RUN_DIR)
-	docker compose down
+	docker compose --profile observability-plus down
 
 smoke:
 	$(WITH_ENV) \

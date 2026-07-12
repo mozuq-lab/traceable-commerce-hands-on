@@ -101,3 +101,10 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **Metrics ride the existing OTLP pipe:** a periodic-reader MeterProvider pushes to the collector, which re-exposes Prometheus format on :8889. Installing the global meter provider is all otelhttp/otelgrpc need to start emitting their standard HTTP/RPC metrics.
 - **Custom metrics live where the knowledge lives:** GraphQL operation count/duration/errors in the gqlgen extension (operation name/type labels — schema/client-bounded); `commerce.orders.created|failed` and `commerce.inventory.reservation_failures` in the order tracing decorator, with failures bucketed into five fixed `reason` values. The metric contract test pins both the counters and the no-IDs-in-labels rule.
 - **Access log middleware** sits inside the otelhttp span so every request writes one correlated line; error logs from handlers/resolvers already used context-aware calls and gained correlation for free.
+
+## M11 — Tempo/Grafana switchover
+
+- **Fan-out, not switch:** `infra/otel-collector-plus.yaml` adds an `otlp/tempo` exporter next to Jaeger's, so both backends receive identical traces — the lab compares them side by side. The core config stays untouched; `make up-plus` selects the variant via `COLLECTOR_CONFIG_PATH` (compose command interpolation) and starts the profile services.
+- **Compose profile `observability-plus`:** Tempo 2.6.1 (monolithic, local storage, 24h retention), Prometheus v2.54.1 (scrapes the collector's :8889), Grafana 11.3.0 (anonymous admin for the lab, datasources provisioned from `infra/grafana/provisioning`). Grafana binds :3001 because :3000 is the web app.
+- **`make down` always passes the profile** so the plus services are cleaned up regardless of how the stack was started.
+- **Zero app diff is the acceptance test:** the lab has learners run `git diff checkpoint/m10 -- services/ apps/` to prove no application change was needed.
