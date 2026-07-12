@@ -57,18 +57,23 @@ func failureReason(err error) string {
 // OrderService instruments an order service with business spans. It
 // implements the OrderService interfaces the REST and GraphQL transports
 // consume, so wiring it in is transparent to them.
-type OrderService struct {
-	inner interface {
-		ListByUser(ctx context.Context, userID string, limit int) ([]order.Order, error)
-		CreateOrder(ctx context.Context, in order.CreateInput) (order.Order, error)
-	}
-}
-
-func NewOrderService(inner interface {
+type orderServiceInner interface {
+	Get(ctx context.Context, id string) (order.Order, error)
 	ListByUser(ctx context.Context, userID string, limit int) ([]order.Order, error)
 	CreateOrder(ctx context.Context, in order.CreateInput) (order.Order, error)
-}) *OrderService {
+}
+
+type OrderService struct {
+	inner orderServiceInner
+}
+
+func NewOrderService(inner orderServiceInner) *OrderService {
 	return &OrderService{inner: inner}
+}
+
+// Get is covered by the repository spans; no extra business span.
+func (s *OrderService) Get(ctx context.Context, id string) (order.Order, error) {
+	return s.inner.Get(ctx, id)
 }
 
 // ListByUser is covered by the repository spans; no extra business span.

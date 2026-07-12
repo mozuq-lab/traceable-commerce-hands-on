@@ -42,6 +42,15 @@ type fakeOrders struct {
 	created   order.Order
 }
 
+func (f *fakeOrders) Get(ctx context.Context, id string) (order.Order, error) {
+	for _, o := range f.orders {
+		if o.ID == id {
+			return o, nil
+		}
+	}
+	return order.Order{}, order.ErrNotFound
+}
+
 func (f *fakeOrders) ListByUser(ctx context.Context, userID string, limit int) ([]order.Order, error) {
 	if limit <= 0 {
 		limit = 3
@@ -462,5 +471,40 @@ func TestUnclassifiedErrorsAreMasked(t *testing.T) {
 	}
 	if strings.Contains(body, "users_secret") {
 		t.Fatalf("internal details leaked to the client: %s", body)
+	}
+}
+
+// Query.order backs the AI assistant's get_order_status tool (M12).
+func TestOrderQuery(t *testing.T) {
+	srv := newGraphQLServer(t, dashboardResolver(t))
+
+	_, _, resp := post(t, srv, map[string]any{
+		"operationName": "OrderStatus",
+		"query":         `query OrderStatus($id: ID!) { order(id: $id) { id status createdAt } }`,
+		"variables":     map[string]any{"id": "o1"},
+	})
+	if len(resp.Errors) != 0 {
+		t.Fatalf("unexpected errors: %+v", resp.Errors)
+	}
+	var data struct {
+		Order struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"order"`
+	}
+	if err := json.Unmarshal(resp.Data, &data); err != nil {
+		t.Fatalf("unmarshal data: %v", err)
+	}
+	if data.Order.ID != "o1" || data.Order.Status != "PENDING" {
+		t.Fatalf("unexpected order: %+v", data)
+	}
+
+	_, _, missing := post(t, srv, map[string]any{
+		"operationName": "OrderStatus",
+		"query":         `query OrderStatus($id: ID!) { order(id: $id) { id status } }`,
+		"variables":     map[string]any{"id": "nope"},
+	})
+	if len(missing.Errors) != 1 || missing.Errors[0].Extensions["code"] != "NOT_FOUND" {
+		t.Fatalf("expected NOT_FOUND, got %+v", missing.Errors)
 	}
 }

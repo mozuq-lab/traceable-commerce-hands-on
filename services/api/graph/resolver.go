@@ -20,6 +20,7 @@ type UserService interface {
 }
 
 type OrderService interface {
+	Get(ctx context.Context, id string) (order.Order, error)
 	ListByUser(ctx context.Context, userID string, limit int) ([]order.Order, error)
 	CreateOrder(ctx context.Context, in order.CreateInput) (order.Order, error)
 }

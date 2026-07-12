@@ -108,3 +108,11 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **Compose profile `observability-plus`:** Tempo 2.6.1 (monolithic, local storage, 24h retention), Prometheus v2.54.1 (scrapes the collector's :8889), Grafana 11.3.0 (anonymous admin for the lab, datasources provisioned from `infra/grafana/provisioning`). Grafana binds :3001 because :3000 is the web app.
 - **`make down` always passes the profile** so the plus services are cleaned up regardless of how the stack was started.
 - **Zero app diff is the acceptance test:** the lab has learners run `git diff checkpoint/m10 -- services/ apps/` to prove no application change was needed.
+
+## M12 — AI assistant (fake provider)
+
+- **Provider seam first, LLM later:** `Provider.decide()` is the only surface M13's OpenAI implementation will replace. The deterministic FakeProvider (turn 1: tool_call if the question contains a UUID; turn 2: answer strictly from the tool result) lets the whole trace structure and the test suite exist without API keys — and it never fabricates order state.
+- **No framework:** the service is node:http + tsx (no Express); two routes don't justify dependencies, and the raw server keeps instrumentation behavior legible.
+- **Tracing:** @opentelemetry/sdk-node (OTLP over HTTP :4318 — Node's own env `ASSISTANT_OTLP_HTTP_ENDPOINT`, distinct from the Go services' gRPC endpoint) with http+undici instrumentations. The undici instrumentation injects traceparent into the tool's fetch, joining commerce-assistant and commerce-api in one trace. Spans: `support.answer` → `input.validate` / `llm.generate` ×2 / `tool.get_order_status`, matching plan 13's target shape one milestone early.
+- **Content is not recorded:** neither spans nor logs carry the question or answer text; only bounded metadata (`llm.provider`, `llm.decision`, `tool.ok`). Content tracing arrives in M13 behind TRACE_CONTENT with masking (G3).
+- **`Query.order` added to the schema** for the get_order_status tool; `order.Service.Get` threads through the tracing decorator and the resolver maps `order.ErrNotFound` to NOT_FOUND like its siblings.

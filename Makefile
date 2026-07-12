@@ -3,6 +3,7 @@ SHELL := /bin/bash
 
 API_DIR := services/api
 INVENTORY_DIR := services/inventory
+ASSISTANT_DIR := services/assistant
 WEB_DIR := apps/web
 E2E_DIR := tests/e2e
 PROTO_DIR := proto
@@ -36,6 +37,7 @@ bootstrap:
 	cd $(API_DIR) && go mod download
 	cd $(INVENTORY_DIR) && go mod download
 	cd $(WEB_DIR) && npm install
+	cd $(ASSISTANT_DIR) && npm install
 	cd $(E2E_DIR) && npm install && npx playwright install chromium
 	go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 
@@ -67,11 +69,13 @@ lint:
 	cd $(API_DIR) && go vet ./... && test -z "$$(gofmt -l .)"
 	cd $(INVENTORY_DIR) && go vet ./... && test -z "$$(gofmt -l .)"
 	cd $(PROTO_DIR) && go vet ./... && go tool buf lint
+	cd $(ASSISTANT_DIR) && npm run typecheck
 	cd $(WEB_DIR) && npm run lint
 
 test:
 	cd $(API_DIR) && go test ./...
 	cd $(INVENTORY_DIR) && go test ./...
+	cd $(ASSISTANT_DIR) && npm test
 
 test-integration:
 	docker compose up -d postgres
@@ -107,6 +111,8 @@ up-core:
 	( $(WITH_ENV) \
 	  ./$(RUN_DIR)/api > $(RUN_DIR)/api.log 2>&1 & echo $$! > $(RUN_DIR)/api.pid )
 	( $(WITH_ENV) \
+	  $(ASSISTANT_DIR)/node_modules/.bin/tsx $(ASSISTANT_DIR)/src/index.ts > $(RUN_DIR)/assistant.log 2>&1 & echo $$! > $(RUN_DIR)/assistant.pid )
+	( $(WITH_ENV) \
 	  $(WEB_DIR)/node_modules/.bin/next dev $(WEB_DIR) > $(RUN_DIR)/web.log 2>&1 & echo $$! > $(RUN_DIR)/web.pid )
 	@echo "waiting for services to start..."
 	@sleep 3
@@ -114,6 +120,7 @@ up-core:
 down:
 	-kill $$(cat $(RUN_DIR)/api.pid 2>/dev/null) 2>/dev/null || true
 	-kill $$(cat $(RUN_DIR)/inventory.pid 2>/dev/null) 2>/dev/null || true
+	-kill $$(cat $(RUN_DIR)/assistant.pid 2>/dev/null) 2>/dev/null || true
 	-kill $$(cat $(RUN_DIR)/web.pid 2>/dev/null) 2>/dev/null || true
 	rm -rf $(RUN_DIR)
 	docker compose --profile observability-plus down

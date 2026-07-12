@@ -28,6 +28,7 @@ check_graphql() {
 
 check "API healthz" "http://localhost:${API_PORT}/healthz"
 check "Inventory healthz" "http://localhost:${INVENTORY_PORT:-8081}/healthz"
+check "Assistant healthz" "http://localhost:${ASSISTANT_PORT:-8082}/healthz"
 check "API REST users" "http://localhost:${API_PORT}/rest/users"
 check_graphql
 check "Web home page" "http://localhost:${WEB_PORT}/"

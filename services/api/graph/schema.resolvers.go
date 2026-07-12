@@ -146,6 +146,18 @@ func (r *queryResolver) Product(ctx context.Context, id string) (*catalog.Produc
 	return &p, nil
 }
 
+// Order is the resolver for the order field.
+func (r *queryResolver) Order(ctx context.Context, id string) (*order.Order, error) {
+	o, err := r.Resolver.Orders.Get(ctx, id)
+	if errors.Is(err, order.ErrNotFound) {
+		return nil, errWithCode(ctx, CodeNotFound, "order not found")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get order: %w", err)
+	}
+	return &o, nil
+}
+
 // Orders is the resolver for the orders field.
 func (r *userResolver) Orders(ctx context.Context, obj *user.User, first *int) ([]*order.Order, error) {
 	limit := 0

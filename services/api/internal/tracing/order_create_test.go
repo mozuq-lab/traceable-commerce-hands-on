@@ -25,6 +25,10 @@ type fakeOrderService struct {
 	gotIn   order.CreateInput
 }
 
+func (f *fakeOrderService) Get(ctx context.Context, id string) (order.Order, error) {
+	return order.Order{}, order.ErrNotFound
+}
+
 func (f *fakeOrderService) ListByUser(ctx context.Context, userID string, limit int) ([]order.Order, error) {
 	return nil, nil
 }

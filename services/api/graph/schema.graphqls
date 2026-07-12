@@ -12,6 +12,8 @@ type Query {
   user(id: ID!): User
   "Fetch one product. Null when the ID is unknown."
   product(id: ID!): Product
+  "Fetch one order — the AI assistant's get_order_status tool uses this."
+  order(id: ID!): Order
 }
 
 type Mutation {

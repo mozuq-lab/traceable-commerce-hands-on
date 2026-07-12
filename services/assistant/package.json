@@ -1,0 +1,30 @@
+{
+  "name": "assistant",
+  "version": "0.1.0",
+  "description": "AI support assistant for the Traceable Commerce Lab (fake provider in M12, OpenAI + Langfuse in M13)",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "type": "module",
+  "dependencies": {
+    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/exporter-trace-otlp-http": "0.220.0",
+    "@opentelemetry/instrumentation-http": "0.220.0",
+    "@opentelemetry/instrumentation-undici": "0.30.0",
+    "@opentelemetry/resources": "2.9.0",
+    "@opentelemetry/sdk-node": "0.220.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "tsx": "4.23.0",
+    "typescript": "7.0.2",
+    "vitest": "4.1.10"
+  },
+  "private": true
+}

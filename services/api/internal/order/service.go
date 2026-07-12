@@ -41,6 +41,11 @@ const (
 	maxListLimit     = 20
 )
 
+// Get returns one order by ID.
+func (s *Service) Get(ctx context.Context, id string) (Order, error) {
+	return s.orders.GetByID(ctx, id)
+}
+
 // ListByUser returns the user's most recent orders. A non-positive limit
 // falls back to the dashboard default of 3; anything above 20 is capped so
 // a client cannot request an unbounded result set.

@@ -29,6 +29,7 @@ Other commands: `make generate`, `make fmt`, `make lint`, `make test`, `make tes
 apps/web/             Next.js learning UI
 services/api/         Go API (modular monolith)
 services/inventory/   Go inventory service (gRPC, joins up-core since M8)
+services/assistant/   TypeScript AI support assistant (fake provider; :8082)
 proto/                Protobuf contracts and generated gRPC code
 infra/                OpenTelemetry Collector config
 tests/e2e/            Playwright end-to-end tests
