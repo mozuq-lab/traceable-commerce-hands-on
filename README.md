@@ -45,6 +45,10 @@ scripts/               Smoke test and demo scripts
 
 `X-Trace-ID` はM6まではデバッグ用のランダム値で、OpenTelemetry導入後に本物のTrace IDへ置き換わる。
 
+## 意図的なN+1実装について
+
+GraphQLの `OrderItem.product` と `Product.stock` リゾルバーは、**意図的に**注文明細1件ごとにDBクエリを発行する悪い実装になっている（M4演習の題材）。ダッシュボードの「DBクエリ数」と `DEMO_DB_DELAY_MS` でこの問題を実測し、M5でDataLoaderにより改善する。本番コードの手本ではないので注意。
+
 ## GraphQL
 
 - エンドポイントは `POST /graphql`。学習用クエリは必ずoperation nameを付ける（例: `UserDashboard`, `CreateOrder`）。

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -44,12 +46,24 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// DEMO_DB_DELAY_MS slows product lookups so the N+1 lab (M4) can turn a
+	// query-count difference into a visible latency difference.
+	var demoDelay time.Duration
+	if raw := os.Getenv("DEMO_DB_DELAY_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("invalid DEMO_DB_DELAY_MS %q: %w", raw, err)
+		}
+		demoDelay = time.Duration(ms) * time.Millisecond
+	}
+	productRepo := postgres.NewProductRepository(pool).WithDemoDelay(demoDelay)
+
 	userService := user.NewService(postgres.NewUserRepository(pool))
-	catalogService := catalog.NewService(postgres.NewProductRepository(pool))
+	catalogService := catalog.NewService(productRepo)
 	inventoryClient := inventory.NewLocalInventoryClient(postgres.NewInventoryRepository(pool))
 	orderService := order.NewService(
 		postgres.NewOrderRepository(pool),
-		postgres.NewProductRepository(pool),
+		productRepo,
 		inventoryClient,
 	)
 
@@ -82,6 +96,7 @@ func run(logger *slog.Logger) error {
 		corsOrigin = "http://localhost:3000"
 	}
 	var handler http.Handler = mux
+	handler = transport.WithDBQueryCount(handler)
 	handler = transport.WithTraceID(handler, appEnv != "production")
 	handler = transport.WithCORS(handler, corsOrigin)
 

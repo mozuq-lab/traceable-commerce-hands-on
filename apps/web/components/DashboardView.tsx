@@ -41,6 +41,10 @@ export default function DashboardView({ result }: { result: DashboardResult }) {
             <td data-testid="metric-duration">{Math.round(meta.durationMs)} ms</td>
           </tr>
           <tr>
+            <th>DBクエリ数</th>
+            <td data-testid="metric-db-queries">{meta.dbQueries ?? "—"}</td>
+          </tr>
+          <tr>
             <th>Trace ID</th>
             <td data-testid="metric-trace-id">{meta.traceId ?? "—"}</td>
           </tr>

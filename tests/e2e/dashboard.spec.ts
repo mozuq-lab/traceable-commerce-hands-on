@@ -59,8 +59,9 @@ test("REST mode renders the dashboard with three API requests", async ({
   await expect(page.getByTestId("metric-requests")).toHaveText("3");
   expect(apiRequests).toHaveLength(3);
 
-  // Metrics panel shows bytes, duration, and the debug trace ID.
+  // Metrics panel shows bytes, duration, DB query count, and the trace ID.
   await expect(page.getByTestId("metric-bytes")).toHaveText(/^\d+$/);
+  await expect(page.getByTestId("metric-db-queries")).toHaveText(/^\d+$/);
   await expect(page.getByTestId("metric-trace-id")).toHaveText(/^[0-9a-f]{32}$/);
 });
 
@@ -91,5 +92,6 @@ test("GraphQL mode shows the same dashboard with one request", async ({
   // ...but a single named operation instead of three REST calls.
   await expect(page.getByTestId("metric-requests")).toHaveText("1");
   expect(graphqlRequests).toHaveLength(1);
+  await expect(page.getByTestId("metric-db-queries")).toHaveText(/^\d+$/);
   await expect(page.getByTestId("metric-trace-id")).toHaveText(/^[0-9a-f]{32}$/);
 });

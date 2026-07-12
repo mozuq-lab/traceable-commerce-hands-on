@@ -19,6 +19,7 @@ type GraphQLOutcome<TData> = {
   errors: GraphQLErrorShape[];
   bytes: number;
   traceId: string | null;
+  dbQueries: number | null;
 };
 
 export class GraphQLRequestError extends Error {
@@ -47,11 +48,13 @@ export async function graphqlRequest<TData, TVariables>(
   const buf = await res.arrayBuffer();
   const text = new TextDecoder().decode(buf);
   const body = text ? JSON.parse(text) : {};
+  const dbHeader = res.headers.get("X-DB-Query-Count");
   return {
     data: (body.data ?? null) as TData | null,
     errors: (body.errors ?? []) as GraphQLErrorShape[],
     bytes: buf.byteLength,
     traceId: res.headers.get("X-Trace-ID"),
+    dbQueries: dbHeader === null ? null : Number(dbHeader),
   };
 }
 
@@ -101,6 +104,7 @@ export async function loadDashboardGraphql(
       bytes: outcome.bytes,
       durationMs: performance.now() - started,
       traceId: outcome.traceId,
+      dbQueries: outcome.dbQueries,
     },
   };
 }

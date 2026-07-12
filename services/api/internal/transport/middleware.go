@@ -3,9 +3,13 @@
 package transport
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"strconv"
+
+	"traceable-commerce/services/api/internal/dbcount"
 )
 
 // WithCORS allows the local web app (a different origin during development)
@@ -18,7 +22,7 @@ func WithCORS(next http.Handler, allowedOrigin string) http.Handler {
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Trace-ID")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Trace-ID, X-DB-Query-Count")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -26,6 +30,39 @@ func WithCORS(next http.Handler, allowedOrigin string) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// WithDBQueryCount gives each request its own SQL query counter and reports
+// the total as an X-DB-Query-Count response header. The count is snapshotted
+// when the response starts, which is after handlers finish their queries.
+func WithDBQueryCount(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := dbcount.WithCounter(r.Context())
+		next.ServeHTTP(&queryCountWriter{ResponseWriter: w, ctx: ctx}, r.WithContext(ctx))
+	})
+}
+
+type queryCountWriter struct {
+	http.ResponseWriter
+	ctx         context.Context
+	wroteHeader bool
+}
+
+func (w *queryCountWriter) WriteHeader(status int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		if n, ok := dbcount.Count(w.ctx); ok {
+			w.Header().Set("X-DB-Query-Count", strconv.Itoa(n))
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *queryCountWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
 }
 
 // WithTraceID attaches a debug X-Trace-ID response header. Until M6 wires

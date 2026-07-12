@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,13 +14,39 @@ import (
 
 type ProductRepository struct {
 	pool *pgxpool.Pool
+	// demoDelay artificially slows every product lookup (DEMO_DB_DELAY_MS).
+	// With the naive per-item resolver this multiplies by the item count,
+	// which is exactly the effect the N+1 lab measures.
+	demoDelay time.Duration
 }
 
 func NewProductRepository(pool *pgxpool.Pool) *ProductRepository {
 	return &ProductRepository{pool: pool}
 }
 
+// WithDemoDelay returns the repository configured to sleep before each
+// product query. A zero or negative duration disables the delay.
+func (r *ProductRepository) WithDemoDelay(d time.Duration) *ProductRepository {
+	r.demoDelay = d
+	return r
+}
+
+func (r *ProductRepository) sleep(ctx context.Context) error {
+	if r.demoDelay <= 0 {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(r.demoDelay):
+		return nil
+	}
+}
+
 func (r *ProductRepository) GetByID(ctx context.Context, id string) (catalog.Product, error) {
+	if err := r.sleep(ctx); err != nil {
+		return catalog.Product{}, fmt.Errorf("catalog: demo delay: %w", err)
+	}
 	var p catalog.Product
 	err := r.pool.QueryRow(ctx,
 		`SELECT id, name, price_cents FROM products WHERE id = $1`, id,
@@ -36,6 +63,9 @@ func (r *ProductRepository) GetByID(ctx context.Context, id string) (catalog.Pro
 func (r *ProductRepository) ListByIDs(ctx context.Context, ids []string) ([]catalog.Product, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	if err := r.sleep(ctx); err != nil {
+		return nil, fmt.Errorf("catalog: demo delay: %w", err)
 	}
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, name, price_cents FROM products WHERE id = ANY($1)`, ids,

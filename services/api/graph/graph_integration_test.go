@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/persistence/postgres"
+	"traceable-commerce/services/api/internal/transport"
 	graphqltransport "traceable-commerce/services/api/internal/transport/graphql"
 	"traceable-commerce/services/api/internal/user"
 )
@@ -209,5 +211,99 @@ func TestGraphQLCreateOrder_InsufficientStockAgainstPostgres(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("expected no orders to be created, got %d", count)
+	}
+}
+
+// M4: the naive OrderItem.product / Product.stock resolvers make the SQL
+// query count grow with the number of order items — the N+1 shape the
+// dashboard's DBクエリ数 metric exposes.
+func TestGraphQLDashboardQueryCountGrowsWithItems(t *testing.T) {
+	f := newGQLFixture(t)
+
+	// Wrap the GraphQL handler exactly like cmd/api does.
+	counted := httptest.NewServer(transport.WithDBQueryCount(f.srv.Config.Handler))
+	t.Cleanup(counted.Close)
+
+	dashboardCount := func() int {
+		raw, err := json.Marshal(map[string]any{
+			"operationName": "UserDashboard",
+			"query":         userDashboardQuery,
+			"variables":     map[string]any{"userId": f.userID},
+		})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		resp, err := http.Post(counted.URL+"/graphql", "application/json", strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatalf("POST /graphql: %v", err)
+		}
+		defer resp.Body.Close()
+		var parsed gqlResponse
+		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if len(parsed.Errors) != 0 {
+			t.Fatalf("dashboard failed: %+v", parsed.Errors)
+		}
+		n, err := strconv.Atoi(resp.Header.Get("X-DB-Query-Count"))
+		if err != nil {
+			t.Fatalf("missing X-DB-Query-Count header: %v", err)
+		}
+		return n
+	}
+
+	// One order with a single item.
+	createOrder := func(productIDs []string) {
+		items := make([]map[string]any, 0, len(productIDs))
+		for _, id := range productIDs {
+			items = append(items, map[string]any{"productId": id, "quantity": 1})
+		}
+		resp := postGQL(t, f.srv, map[string]any{
+			"operationName": "CreateOrder",
+			"query":         createOrderMutation,
+			"variables": map[string]any{
+				"input": map[string]any{"userId": f.userID, "items": items},
+			},
+		})
+		if len(resp.Errors) != 0 {
+			t.Fatalf("createOrder failed: %+v", resp.Errors)
+		}
+	}
+
+	createOrder([]string{f.productID})
+	small := dashboardCount()
+
+	// A second order with three items (two extra products).
+	extra := []string{f.productID}
+	for i := 0; i < 2; i++ {
+		id := uuid.NewString()
+		if _, err := f.pool.Exec(context.Background(),
+			`INSERT INTO products (id, name, price_cents) VALUES ($1, $2, 600)`, id, "N+1 Product "+id[:8],
+		); err != nil {
+			t.Fatalf("insert product: %v", err)
+		}
+		if _, err := f.pool.Exec(context.Background(),
+			`INSERT INTO inventory (product_id, available_quantity, reserved_quantity) VALUES ($1, 30, 0)`, id,
+		); err != nil {
+			t.Fatalf("insert inventory: %v", err)
+		}
+		t.Cleanup(func() {
+			ctx := context.Background()
+			f.pool.Exec(ctx, `DELETE FROM order_items WHERE product_id = $1`, id)
+			f.pool.Exec(ctx, `DELETE FROM inventory WHERE product_id = $1`, id)
+			f.pool.Exec(ctx, `DELETE FROM products WHERE id = $1`, id)
+		})
+		extra = append(extra, id)
+	}
+	createOrder(extra)
+	large := dashboardCount()
+
+	// 1-item dashboard: 1 user + 1 orders + 1 items + 1 product + 1 stock = 5.
+	if small < 5 {
+		t.Fatalf("expected at least 5 queries for the small dashboard, got %d", small)
+	}
+	// Each extra rendered item adds one product and one stock query.
+	if large <= small+3 {
+		t.Fatalf("expected query count to grow with item count: small=%d large=%d", small, large)
 	}
 }

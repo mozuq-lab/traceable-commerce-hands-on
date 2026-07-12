@@ -10,6 +10,7 @@ type FetchOutcome<T> = {
   data: T;
   bytes: number;
   traceId: string | null;
+  dbQueries: number | null;
 };
 
 export class ApiError extends Error {
@@ -33,10 +34,12 @@ async function fetchJson<T>(url: string): Promise<FetchOutcome<T>> {
       body && typeof body.error === "string" ? body.error : `HTTP ${res.status}`;
     throw new ApiError(res.status, message);
   }
+  const dbHeader = res.headers.get("X-DB-Query-Count");
   return {
     data: body as T,
     bytes: buf.byteLength,
     traceId: res.headers.get("X-Trace-ID"),
+    dbQueries: dbHeader === null ? null : Number(dbHeader),
   };
 }
 
@@ -77,11 +80,15 @@ export async function loadDashboardRest(
   let requests = 0;
   let bytes = 0;
   let traceId: string | null = null;
+  let dbQueries: number | null = null;
 
   const track = <T,>(outcome: FetchOutcome<T>): T => {
     requests += 1;
     bytes += outcome.bytes;
     traceId = traceId ?? outcome.traceId;
+    if (outcome.dbQueries !== null) {
+      dbQueries = (dbQueries ?? 0) + outcome.dbQueries;
+    }
     return outcome.data;
   };
 
@@ -140,6 +147,7 @@ export async function loadDashboardRest(
       bytes,
       durationMs: performance.now() - started,
       traceId,
+      dbQueries,
     },
   };
 }

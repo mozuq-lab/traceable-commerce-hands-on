@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"traceable-commerce/services/api/internal/dbcount"
 	"traceable-commerce/services/api/internal/transport"
 )
 
@@ -23,8 +24,8 @@ func TestWithCORS_AllowedOrigin(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:3000" {
 		t.Fatalf("expected allow-origin header, got %q", got)
 	}
-	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-Trace-ID" {
-		t.Fatalf("expected X-Trace-ID to be exposed, got %q", got)
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-Trace-ID, X-DB-Query-Count" {
+		t.Fatalf("expected debug headers to be exposed, got %q", got)
 	}
 }
 
@@ -54,6 +55,39 @@ func TestWithCORS_Preflight(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Methods"); got == "" {
 		t.Fatal("expected allow-methods header on preflight")
+	}
+}
+
+func TestWithDBQueryCount_ReportsQueries(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dbcount.Increment(r.Context())
+		dbcount.Increment(r.Context())
+		dbcount.Increment(r.Context())
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{}"))
+	})
+	h := transport.WithDBQueryCount(inner)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/users/u1", nil))
+
+	if got := rec.Header().Get("X-DB-Query-Count"); got != "3" {
+		t.Fatalf("expected X-DB-Query-Count 3, got %q", got)
+	}
+}
+
+func TestWithDBQueryCount_ImplicitWriteHeader(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dbcount.Increment(r.Context())
+		_, _ = w.Write([]byte("{}")) // no explicit WriteHeader
+	})
+	h := transport.WithDBQueryCount(inner)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/users/u1", nil))
+
+	if got := rec.Header().Get("X-DB-Query-Count"); got != "1" {
+		t.Fatalf("expected X-DB-Query-Count 1, got %q", got)
 	}
 }
 

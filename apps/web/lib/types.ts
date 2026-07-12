@@ -37,6 +37,8 @@ export type DashboardMeta = {
   bytes: number;
   durationMs: number;
   traceId: string | null;
+  // Backend SQL queries for this render (sum of X-DB-Query-Count headers).
+  dbQueries: number | null;
 };
 
 export type DashboardResult = {
