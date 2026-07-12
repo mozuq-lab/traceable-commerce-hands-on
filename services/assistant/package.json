@@ -18,7 +18,8 @@
     "@opentelemetry/instrumentation-http": "0.220.0",
     "@opentelemetry/instrumentation-undici": "0.30.0",
     "@opentelemetry/resources": "2.9.0",
-    "@opentelemetry/sdk-node": "0.220.0"
+    "@opentelemetry/sdk-node": "0.220.0",
+    "langfuse": "3.38.20"
   },
   "devDependencies": {
     "@types/node": "26.1.1",

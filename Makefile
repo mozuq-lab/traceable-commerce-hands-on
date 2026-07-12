@@ -12,10 +12,10 @@ MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
 WITH_ENV := set -o allexport; source .env 2>/dev/null || true; set +o allexport;
 
-.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2
+.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3
 
 help:
-	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2"
+	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core up-plus down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2 lab-reset-g3"
 
 # Learner Gap G1: replace the DataLoader batch function with the exercise
 # stub. Tests in services/api/graph/loader go red; implement until green.
@@ -31,6 +31,13 @@ lab-reset-g1:
 lab-reset-g2:
 	cp docs/labs/stubs/g2-order-create.go $(API_DIR)/internal/tracing/order_create.go
 	@echo "G2 stub installed. Run: cd $(API_DIR) && go test ./internal/tracing/"
+
+# Learner Gap G3: replace the LLM I/O masking function with the exercise
+# stub. Tests in services/assistant/test/masking.test.ts go red.
+# Restore the reference: git checkout -- services/assistant/src/masking.ts
+lab-reset-g3:
+	cp docs/labs/stubs/g3-masking.ts $(ASSISTANT_DIR)/src/masking.ts
+	@echo "G3 stub installed. Run: cd $(ASSISTANT_DIR) && npx vitest run test/masking.test.ts"
 
 bootstrap:
 	cp -n .env.example .env || true

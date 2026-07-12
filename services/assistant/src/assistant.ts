@@ -1,17 +1,22 @@
 // Orchestrates one support question: validate → provider → (tool) → answer,
 // under the stable business span support.answer (plan 11.2). Prompt and
-// answer text are deliberately NOT recorded on spans or logs — content
-// tracing is an explicit M13 opt-in (TRACE_CONTENT).
+// answer text are deliberately NOT recorded on spans or logs; when Langfuse
+// is configured, content flows there only with TRACE_CONTENT=true and only
+// through the masking function (G3).
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
-import type { Provider, ProviderDecision } from "./provider.js";
+import type { Provider, ProviderDecision, ToolResult } from "./provider.js";
 import type { GetOrderStatus } from "./tools.js";
+import { noopRecorder, type Recorder } from "./recorder.js";
+import { evaluateAnswer } from "./scores.js";
 
 const tracer = trace.getTracer("traceable-commerce/services/assistant");
 
 export type AskDeps = {
   provider: Provider;
   getOrderStatus: GetOrderStatus;
+  recorder?: Recorder;
+  promptVersion?: string;
 };
 
 export type AskResult = {
@@ -26,11 +31,16 @@ export async function answerQuestion(
   deps: AskDeps,
   question: unknown,
 ): Promise<AskResult> {
+  const recorder = deps.recorder ?? noopRecorder;
+  const promptVersion = deps.promptVersion ?? "fake-v1";
+
   return tracer.startActiveSpan("support.answer", async (span) => {
     span.setAttribute("app.operation", "support.answer");
     span.setAttribute("app.module", "support");
     span.setAttribute("llm.provider", deps.provider.name);
+    const traceId = span.spanContext().traceId;
     let toolCalls = 0;
+    let toolResult: ToolResult | undefined;
     try {
       const validated = await tracer.startActiveSpan(
         "input.validate",
@@ -49,12 +59,15 @@ export async function answerQuestion(
         },
       );
 
-      let decision = await generate(deps.provider, { question: validated });
+      let decision = await generate(deps, recorder, promptVersion, traceId, {
+        input: validated,
+        request: { question: validated },
+      });
 
       if (decision.type === "tool_call") {
         toolCalls += 1;
-        const { orderId } = decision;
-        const toolResult = await tracer.startActiveSpan(
+        const { orderId, state } = decision;
+        toolResult = await tracer.startActiveSpan(
           "tool.get_order_status",
           async (tspan) => {
             try {
@@ -69,9 +82,9 @@ export async function answerQuestion(
             }
           },
         );
-        decision = await generate(deps.provider, {
-          question: validated,
-          toolResult,
+        decision = await generate(deps, recorder, promptVersion, traceId, {
+          input: JSON.stringify(toolResult),
+          request: { question: validated, toolResult, state },
         });
       }
 
@@ -80,11 +93,16 @@ export async function answerQuestion(
       }
 
       span.setAttribute("assistant.tool_calls", toolCalls);
-      return {
+      recorder.traceMeta(traceId, {
+        question: validated,
         answer: decision.text,
         toolCalls,
-        traceId: span.spanContext().traceId ?? null,
-      };
+      });
+      recorder.scores(
+        traceId,
+        evaluateAnswer({ answer: decision.text, toolCalls, toolResult, decision }),
+      );
+      return { answer: decision.text, toolCalls, traceId };
     } catch (err) {
       span.recordException(err as Error);
       span.setStatus({ code: SpanStatusCode.ERROR, message: "support answer failed" });
@@ -95,23 +113,53 @@ export async function answerQuestion(
   });
 }
 
-type GenerateInput = Parameters<Provider["decide"]>[0];
+type GenerateArgs = {
+  input: string;
+  request: Parameters<Provider["decide"]>[0];
+};
 
-// llm.generate wraps each provider turn — with the fake provider it is
-// instantaneous, but the span structure already matches what M13's real LLM
-// calls will look like in Jaeger/Langfuse.
+// llm.generate wraps each provider turn. Span attributes stay content-free;
+// the (masked, opt-in) content goes to Langfuse via the recorder.
 async function generate(
-  provider: Provider,
-  input: GenerateInput,
+  deps: AskDeps,
+  recorder: Recorder,
+  promptVersion: string,
+  traceId: string,
+  args: GenerateArgs,
 ): Promise<ProviderDecision> {
   return tracer.startActiveSpan("llm.generate", async (span) => {
+    const started = Date.now();
     try {
-      span.setAttribute("llm.provider", provider.name);
-      const decision = await provider.decide(input);
+      span.setAttribute("llm.provider", deps.provider.name);
+      const decision = await deps.provider.decide(args.request);
       span.setAttribute("llm.decision", decision.type);
+
+      const turn = lastTurnInfo(deps.provider);
+      if (turn?.model) {
+        span.setAttribute("llm.model", turn.model);
+      }
+      recorder.generation({
+        traceId,
+        name: "llm.generate",
+        model: turn?.model ?? deps.provider.name,
+        promptVersion,
+        input: args.input,
+        output: decision.type === "answer" ? decision.text : `tool_call:${decision.tool}`,
+        usage: turn?.usage,
+        durationMs: Date.now() - started,
+      });
       return decision;
     } finally {
       span.end();
     }
   });
+}
+
+function lastTurnInfo(
+  provider: Provider,
+): { model: string; usage?: { inputTokens?: number; outputTokens?: number } } | null {
+  if ("lastTurn" in provider) {
+    return (provider as { lastTurn: { model: string; usage?: { inputTokens?: number; outputTokens?: number } } | null }).lastTurn;
+  }
+  return null;
 }

@@ -4,8 +4,10 @@
 import { createServer as createHttpServer, type Server } from "node:http";
 
 import { answerQuestion, ValidationError, type AskDeps } from "./assistant.js";
+import { noopRecorder } from "./recorder.js";
 
 export function createServer(deps: AskDeps): Server {
+  const recorder = deps.recorder ?? noopRecorder;
   return createHttpServer((req, res) => {
     const respond = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -47,6 +49,34 @@ export function createServer(deps: AskDeps): Server {
             respond(500, { error: "internal error" });
           }
         })();
+      });
+      return;
+    }
+
+    // Human feedback becomes the user_feedback score in Langfuse (M13):
+    // the fourth quality signal next to the automatic evals.
+    if (req.method === "POST" && req.url === "/assistant/feedback") {
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        try {
+          const body = JSON.parse(raw) as { trace_id?: unknown; score?: unknown };
+          if (
+            typeof body.trace_id !== "string" ||
+            typeof body.score !== "number" ||
+            body.score < 0 ||
+            body.score > 1
+          ) {
+            respond(400, { error: "trace_id (string) and score (0..1) are required" });
+            return;
+          }
+          recorder.feedback(body.trace_id, body.score);
+          respond(202, { status: "recorded" });
+        } catch {
+          respond(400, { error: "invalid JSON body" });
+        }
       });
       return;
     }

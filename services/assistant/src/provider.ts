@@ -11,10 +11,13 @@ export type ProviderRequest = {
   question: string;
   // Present on the second turn, after the tool ran.
   toolResult?: ToolResult;
+  // Opaque provider state carried from the tool_call decision into the
+  // second turn (e.g. OpenAI's previous_response_id). Fake ignores it.
+  state?: unknown;
 };
 
 export type ProviderDecision =
-  | { type: "tool_call"; tool: "get_order_status"; orderId: string }
+  | { type: "tool_call"; tool: "get_order_status"; orderId: string; state?: unknown }
   | { type: "answer"; text: string };
 
 export interface Provider {
