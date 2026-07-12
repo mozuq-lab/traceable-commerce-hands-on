@@ -1,6 +1,9 @@
 import type { DashboardResult } from "../lib/types";
 import styles from "./DashboardView.module.css";
 
+const jaegerBaseUrl =
+  process.env.NEXT_PUBLIC_JAEGER_UI_URL ?? "http://localhost:16686";
+
 const statusLabels: Record<string, string> = {
   pending: "処理待ち",
   confirmed: "確定",
@@ -46,7 +49,22 @@ export default function DashboardView({ result }: { result: DashboardResult }) {
           </tr>
           <tr>
             <th>Trace ID</th>
-            <td data-testid="metric-trace-id">{meta.traceId ?? "—"}</td>
+            <td>
+              <span data-testid="metric-trace-id">{meta.traceId ?? "—"}</span>
+              {meta.traceId && (
+                <>
+                  {" "}
+                  <a
+                    href={`${jaegerBaseUrl}/trace/${meta.traceId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid="jaeger-link"
+                  >
+                    Jaegerで開く
+                  </a>
+                </>
+              )}
+            </td>
           </tr>
         </tbody>
       </table>

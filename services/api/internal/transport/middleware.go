@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"strconv"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"traceable-commerce/services/api/internal/dbcount"
 )
 
@@ -27,6 +30,21 @@ func WithCORS(next http.Handler, allowedOrigin string) http.Handler {
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// WithRouteSpanName renames the otelhttp server span after the matched
+// ServeMux pattern (e.g. "GET /rest/users/{userId}") and records it as
+// http.route. Patterns are templates, never concrete paths, so span names
+// stay low-cardinality. Mount inside otelhttp, outside the mux.
+func WithRouteSpanName(mux *http.ServeMux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			span := trace.SpanFromContext(r.Context())
+			span.SetName(pattern)
+			span.SetAttributes(attribute.String("http.route", pattern))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -65,18 +83,23 @@ func (w *queryCountWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// WithTraceID attaches a debug X-Trace-ID response header. Until M6 wires
-// OpenTelemetry this is a random ID, not a real trace ID — it exists so the
-// dashboard UI and the labs can already show where the trace ID will appear.
-// It is disabled in production builds (plan: local development only).
+// WithTraceID attaches the request's OpenTelemetry trace ID as a debug
+// X-Trace-ID response header (mount it inside the otelhttp handler so the
+// server span already exists). When no recording span is present — e.g.
+// telemetry failed to initialize — it falls back to a random ID so the
+// dashboard UI keeps working. Disabled in production builds.
 func WithTraceID(next http.Handler, enabled bool) http.Handler {
 	if !enabled {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err == nil {
-			w.Header().Set("X-Trace-ID", hex.EncodeToString(b[:]))
+		if sc := trace.SpanContextFromContext(r.Context()); sc.HasTraceID() {
+			w.Header().Set("X-Trace-ID", sc.TraceID().String())
+		} else {
+			var b [16]byte
+			if _, err := rand.Read(b[:]); err == nil {
+				w.Header().Set("X-Trace-ID", hex.EncodeToString(b[:]))
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -20,9 +20,12 @@ func NewInventoryRepository(pool *pgxpool.Pool) *InventoryRepository {
 	return &InventoryRepository{pool: pool}
 }
 
-func (r *InventoryRepository) GetStock(ctx context.Context, productID string) (inventory.Stock, error) {
+func (r *InventoryRepository) GetStock(ctx context.Context, productID string) (_ inventory.Stock, err error) {
+	ctx, span := startSpan(ctx, "repository.inventory.get_stock", "inventory")
+	defer func() { endSpan(span, err) }()
+
 	s := inventory.Stock{ProductID: productID}
-	err := r.pool.QueryRow(ctx,
+	err = r.pool.QueryRow(ctx,
 		`SELECT available_quantity, reserved_quantity FROM inventory WHERE product_id = $1`,
 		productID,
 	).Scan(&s.AvailableQuantity, &s.ReservedQuantity)
@@ -41,7 +44,12 @@ func (r *InventoryRepository) GetStock(ctx context.Context, productID string) (i
 // locked in a canonical (product ID) order regardless of the order items
 // were requested in, so two overlapping reservations can never lock the
 // same two products in opposite order and deadlock.
-func (r *InventoryRepository) Reserve(ctx context.Context, items []inventory.ReservationItem) error {
+func (r *InventoryRepository) Reserve(ctx context.Context, items []inventory.ReservationItem) (err error) {
+	// inventory.reserve is a stable business span name (plan 11.2); the gRPC
+	// implementation (M8) emits the same name so dashboards survive the swap.
+	ctx, span := startSpan(ctx, "inventory.reserve", "inventory")
+	defer func() { endSpan(span, err) }()
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("inventory: begin reserve tx: %w", err)
@@ -84,7 +92,10 @@ func (r *InventoryRepository) Reserve(ctx context.Context, items []inventory.Res
 	return nil
 }
 
-func (r *InventoryRepository) Release(ctx context.Context, items []inventory.ReservationItem) error {
+func (r *InventoryRepository) Release(ctx context.Context, items []inventory.ReservationItem) (err error) {
+	ctx, span := startSpan(ctx, "inventory.release", "inventory")
+	defer func() { endSpan(span, err) }()
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("inventory: begin release tx: %w", err)

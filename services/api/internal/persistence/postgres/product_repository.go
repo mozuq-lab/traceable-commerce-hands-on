@@ -43,12 +43,15 @@ func (r *ProductRepository) sleep(ctx context.Context) error {
 	}
 }
 
-func (r *ProductRepository) GetByID(ctx context.Context, id string) (catalog.Product, error) {
+func (r *ProductRepository) GetByID(ctx context.Context, id string) (_ catalog.Product, err error) {
+	ctx, span := startSpan(ctx, "repository.product.get", "catalog")
+	defer func() { endSpan(span, err) }()
+
 	if err := r.sleep(ctx); err != nil {
 		return catalog.Product{}, fmt.Errorf("catalog: demo delay: %w", err)
 	}
 	var p catalog.Product
-	err := r.pool.QueryRow(ctx,
+	err = r.pool.QueryRow(ctx,
 		`SELECT id, name, price_cents FROM products WHERE id = $1`, id,
 	).Scan(&p.ID, &p.Name, &p.PriceCents)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -60,10 +63,13 @@ func (r *ProductRepository) GetByID(ctx context.Context, id string) (catalog.Pro
 	return p, nil
 }
 
-func (r *ProductRepository) ListByIDs(ctx context.Context, ids []string) ([]catalog.Product, error) {
+func (r *ProductRepository) ListByIDs(ctx context.Context, ids []string) (_ []catalog.Product, err error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	ctx, span := startSpan(ctx, "repository.products.batch_get", "catalog")
+	defer func() { endSpan(span, err) }()
+
 	if err := r.sleep(ctx); err != nil {
 		return nil, fmt.Errorf("catalog: demo delay: %w", err)
 	}

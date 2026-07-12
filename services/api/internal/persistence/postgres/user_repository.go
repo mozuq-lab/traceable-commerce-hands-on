@@ -19,9 +19,12 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 	return &UserRepository{pool: pool}
 }
 
-func (r *UserRepository) GetByID(ctx context.Context, id string) (user.User, error) {
+func (r *UserRepository) GetByID(ctx context.Context, id string) (_ user.User, err error) {
+	ctx, span := startSpan(ctx, "repository.user.get", "user")
+	defer func() { endSpan(span, err) }()
+
 	var u user.User
-	err := r.pool.QueryRow(ctx,
+	err = r.pool.QueryRow(ctx,
 		`SELECT id, name, email, points FROM users WHERE id = $1`, id,
 	).Scan(&u.ID, &u.Name, &u.Email, &u.Points)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -33,7 +36,10 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (user.User, err
 	return u, nil
 }
 
-func (r *UserRepository) List(ctx context.Context) ([]user.User, error) {
+func (r *UserRepository) List(ctx context.Context) (_ []user.User, err error) {
+	ctx, span := startSpan(ctx, "repository.users.list", "user")
+	defer func() { endSpan(span, err) }()
+
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, name, email, points FROM users ORDER BY name`,
 	)

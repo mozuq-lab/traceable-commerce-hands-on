@@ -16,6 +16,11 @@ import (
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/user"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // CreateOrder is the resolver for the createOrder field.
@@ -95,8 +100,23 @@ func (r *productResolver) Stock(ctx context.Context, obj *catalog.Product) (int,
 	return s.AvailableQuantity, nil
 }
 
-// User is the resolver for the user field.
-func (r *queryResolver) User(ctx context.Context, id string) (*user.User, error) {
+// User is the resolver for the user field. It opens the dashboard.view
+// business span: Query.user is the dashboard's entry point, so in GraphQL
+// mode the whole render shows up as one operation in Jaeger — the REST mode
+// deliberately has no equivalent (three separate traces).
+func (r *queryResolver) User(ctx context.Context, id string) (_ *user.User, err error) {
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "dashboard.view", trace.WithAttributes(
+		attribute.String("app.operation", "dashboard.view"),
+		attribute.String("app.module", "dashboard"),
+	))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "dashboard view failed")
+		}
+		span.End()
+	}()
+
 	u, err := r.Users.Get(ctx, id)
 	if errors.Is(err, user.ErrNotFound) {
 		return nil, errWithCode(ctx, CodeNotFound, "user not found")

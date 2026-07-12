@@ -13,12 +13,16 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"traceable-commerce/services/api/graph"
 	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
+	"traceable-commerce/services/api/internal/observability"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/persistence/postgres"
+	"traceable-commerce/services/api/internal/tracing"
 	"traceable-commerce/services/api/internal/transport"
 	graphqltransport "traceable-commerce/services/api/internal/transport/graphql"
 	"traceable-commerce/services/api/internal/transport/rest"
@@ -36,6 +40,33 @@ func main() {
 func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	appEnv := os.Getenv("APP_ENV")
+	if appEnv == "" {
+		appEnv = "local"
+	}
+	version := os.Getenv("APP_VERSION")
+	if version == "" {
+		version = "dev"
+	}
+	shutdownTelemetry, err := observability.Setup(ctx, observability.Config{
+		ServiceName:    "commerce-api",
+		ServiceVersion: version,
+		Environment:    appEnv,
+		OTLPEndpoint:   os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+	}, logger)
+	if err != nil {
+		// Telemetry must never take the business down (AGENTS.md).
+		logger.Warn("telemetry disabled", "error", err)
+		shutdownTelemetry = func(context.Context) error { return nil }
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), observability.FlushTimeout)
+		defer cancel()
+		if err := shutdownTelemetry(flushCtx); err != nil {
+			logger.Warn("telemetry flush failed", "error", err)
+		}
+	}()
 
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -62,17 +93,17 @@ func run(logger *slog.Logger) error {
 	userService := user.NewService(postgres.NewUserRepository(pool))
 	catalogService := catalog.NewService(productRepo)
 	inventoryClient := inventory.NewLocalInventoryClient(postgres.NewInventoryRepository(pool))
-	orderService := order.NewService(
+	// The tracing decorator adds the order.create business span (G2) around
+	// the domain service, which stays OpenTelemetry-free.
+	orderService := tracing.NewOrderService(order.NewService(
 		postgres.NewOrderRepository(pool),
 		productRepo,
 		inventoryClient,
-	)
+	))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	rest.New(userService, orderService, catalogService, inventoryClient, logger).Register(mux)
-
-	appEnv := os.Getenv("APP_ENV")
 
 	resolver := &graph.Resolver{
 		Users:     userService,
@@ -102,9 +133,14 @@ func run(logger *slog.Logger) error {
 	if corsOrigin == "" {
 		corsOrigin = "http://localhost:3000"
 	}
+	// Middleware order (outermost first): CORS answers preflights without
+	// spans; otelhttp opens the server span and extracts W3C trace context;
+	// the trace-ID and query-count debug headers run inside that span.
 	var handler http.Handler = mux
 	handler = transport.WithDBQueryCount(handler)
 	handler = transport.WithTraceID(handler, appEnv != "production")
+	handler = transport.WithRouteSpanName(mux, handler)
+	handler = otelhttp.NewHandler(handler, "http.server")
 	handler = transport.WithCORS(handler, corsOrigin)
 
 	port := os.Getenv("API_PORT")

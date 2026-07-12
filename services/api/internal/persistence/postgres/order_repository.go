@@ -21,7 +21,10 @@ func NewOrderRepository(pool *pgxpool.Pool) *OrderRepository {
 	return &OrderRepository{pool: pool}
 }
 
-func (r *OrderRepository) Create(ctx context.Context, o order.Order) (order.Order, error) {
+func (r *OrderRepository) Create(ctx context.Context, o order.Order) (_ order.Order, err error) {
+	ctx, span := startSpan(ctx, "repository.order.create", "order")
+	defer func() { endSpan(span, err) }()
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return order.Order{}, fmt.Errorf("order: begin create tx: %w", err)
@@ -56,10 +59,13 @@ func (r *OrderRepository) Create(ctx context.Context, o order.Order) (order.Orde
 	return o, nil
 }
 
-func (r *OrderRepository) GetByID(ctx context.Context, id string) (order.Order, error) {
+func (r *OrderRepository) GetByID(ctx context.Context, id string) (_ order.Order, err error) {
+	ctx, span := startSpan(ctx, "repository.order.get", "order")
+	defer func() { endSpan(span, err) }()
+
 	var o order.Order
 	var status string
-	err := r.pool.QueryRow(ctx,
+	err = r.pool.QueryRow(ctx,
 		`SELECT id, user_id, status, created_at FROM orders WHERE id = $1`, id,
 	).Scan(&o.ID, &o.UserID, &status, &o.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -78,7 +84,10 @@ func (r *OrderRepository) GetByID(ctx context.Context, id string) (order.Order, 
 	return o, nil
 }
 
-func (r *OrderRepository) ListByUserID(ctx context.Context, userID string, limit int) ([]order.Order, error) {
+func (r *OrderRepository) ListByUserID(ctx context.Context, userID string, limit int) (_ []order.Order, err error) {
+	ctx, span := startSpan(ctx, "repository.orders.list", "order")
+	defer func() { endSpan(span, err) }()
+
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, status, created_at FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
 		userID, limit,

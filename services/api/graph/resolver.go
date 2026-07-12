@@ -32,6 +32,9 @@ type StockReader interface {
 	GetStock(ctx context.Context, productID string) (inventory.Stock, error)
 }
 
+// tracerName identifies spans created inside resolvers (dashboard.view).
+const tracerName = "traceable-commerce/services/api/graph"
+
 type Resolver struct {
 	Users UserService
 	// Orders is shadowed inside userResolver.Orders by the resolver method

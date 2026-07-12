@@ -10,10 +10,10 @@ MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
 WITH_ENV := set -o allexport; source .env 2>/dev/null || true; set +o allexport;
 
-.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1
+.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2
 
 help:
-	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1"
+	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1 lab-reset-g2"
 
 # Learner Gap G1: replace the DataLoader batch function with the exercise
 # stub. Tests in services/api/graph/loader go red; implement until green.
@@ -21,6 +21,14 @@ help:
 lab-reset-g1:
 	cp docs/labs/stubs/g1-batch.go $(API_DIR)/graph/loader/batch.go
 	@echo "G1 stub installed. Run: cd $(API_DIR) && go test ./graph/loader/"
+
+# Learner Gap G2: replace the order.create span instrumentation with the
+# exercise stub. Telemetry contract tests in services/api/internal/tracing go
+# red; instrument until green.
+# Restore the reference: git checkout -- services/api/internal/tracing/order_create.go
+lab-reset-g2:
+	cp docs/labs/stubs/g2-order-create.go $(API_DIR)/internal/tracing/order_create.go
+	@echo "G2 stub installed. Run: cd $(API_DIR) && go test ./internal/tracing/"
 
 bootstrap:
 	cp -n .env.example .env || true
