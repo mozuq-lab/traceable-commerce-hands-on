@@ -1,0 +1,16 @@
+# Go
+/services/*/bin/
+/services/api/api
+/services/inventory/inventory
+.run/
+
+# Node
+node_modules/
+.next/
+apps/web/.env*.local
+
+# Env
+.env
+
+# OS
+.DS_Store
