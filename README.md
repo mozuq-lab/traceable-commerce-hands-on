@@ -31,7 +31,7 @@ services/api/         Go API (modular monolith)
 services/inventory/   Go inventory service (gRPC, joins up-core since M8)
 services/assistant/   TypeScript AI support assistant (fake provider; :8082)
 proto/                Protobuf contracts and generated gRPC code
-infra/                OpenTelemetry Collector config; infra/aws/ Terraform (M14)
+infra/                OpenTelemetry Collector config
 tests/e2e/            Playwright end-to-end tests
 docs/                  Plan, architecture decisions, lab guides
 scripts/               Smoke test and demo scripts
@@ -46,19 +46,6 @@ scripts/               Smoke test and demo scripts
 3. 対応する演習は `docs/labs/` を参照（M2以降、マイルストーンごとに1本。最終課題は `m15-final-assignment.md`）。
 
 `X-Trace-ID` はM6まではデバッグ用のランダム値で、OpenTelemetry導入後に本物のTrace IDへ置き換わる。
-
-## AWSデプロイ（M14・任意）
-
-`infra/aws/` にECS Fargate + ADOT + RDS のTerraformがある。**Terraformはローカルにインストール不要** — `make tf-*` がすべて `hashicorp/terraform` コンテナ内で実行する。
-
-```sh
-make docker-build   # 3サービスのコンテナイメージをビルド
-make tf-init        # コンテナ内で terraform init
-make tf-validate    # 認証情報なしで検証できる
-# 以降（make tf-plan / tf-apply）はAWS認証情報と課金が必要。docs/labs/m14-aws.md 参照。
-```
-
-現状はフェーズA（IaCと検証）まで。実デプロイ（フェーズB）は未実施。
 
 ## 意図的なN+1実装について
 

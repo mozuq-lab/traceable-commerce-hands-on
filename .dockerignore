@@ -1,9 +1,0 @@
-# Keep docker build contexts small: images COPY only proto/ and services/<x>/.
-.git
-.run
-**/node_modules
-apps/web/.next
-apps/web/tsconfig.tsbuildinfo
-tests
-docs
-infra
