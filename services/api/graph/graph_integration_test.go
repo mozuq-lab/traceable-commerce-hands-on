@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"traceable-commerce/services/api/graph"
+	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
@@ -305,5 +306,89 @@ func TestGraphQLDashboardQueryCountGrowsWithItems(t *testing.T) {
 	// Each extra rendered item adds one product and one stock query.
 	if large <= small+3 {
 		t.Fatalf("expected query count to grow with item count: small=%d large=%d", small, large)
+	}
+}
+
+// M5: with the request-scoped DataLoader, product fetches for one dashboard
+// render collapse into a single query, and the total count stops growing
+// per item (stock lookups still grow — that is the lab's follow-up question).
+func TestGraphQLDashboardWithDataLoaderReducesQueries(t *testing.T) {
+	f := newGQLFixture(t)
+
+	// Three products, one order with three items.
+	productIDs := []string{f.productID}
+	for i := 0; i < 2; i++ {
+		id := uuid.NewString()
+		if _, err := f.pool.Exec(context.Background(),
+			`INSERT INTO products (id, name, price_cents) VALUES ($1, $2, 500)`, id, "Loader Product "+id[:8],
+		); err != nil {
+			t.Fatalf("insert product: %v", err)
+		}
+		if _, err := f.pool.Exec(context.Background(),
+			`INSERT INTO inventory (product_id, available_quantity, reserved_quantity) VALUES ($1, 20, 0)`, id,
+		); err != nil {
+			t.Fatalf("insert inventory: %v", err)
+		}
+		t.Cleanup(func() {
+			ctx := context.Background()
+			f.pool.Exec(ctx, `DELETE FROM order_items WHERE product_id = $1`, id)
+			f.pool.Exec(ctx, `DELETE FROM inventory WHERE product_id = $1`, id)
+			f.pool.Exec(ctx, `DELETE FROM products WHERE id = $1`, id)
+		})
+		productIDs = append(productIDs, id)
+	}
+	items := make([]map[string]any, 0, len(productIDs))
+	for _, id := range productIDs {
+		items = append(items, map[string]any{"productId": id, "quantity": 1})
+	}
+	created := postGQL(t, f.srv, map[string]any{
+		"operationName": "CreateOrder",
+		"query":         createOrderMutation,
+		"variables":     map[string]any{"input": map[string]any{"userId": f.userID, "items": items}},
+	})
+	if len(created.Errors) != 0 {
+		t.Fatalf("createOrder failed: %+v", created.Errors)
+	}
+
+	catalogService := catalog.NewService(postgres.NewProductRepository(f.pool))
+	base := f.srv.Config.Handler
+
+	dashboardCount := func(h http.Handler) int {
+		srv := httptest.NewServer(transport.WithDBQueryCount(h))
+		defer srv.Close()
+		raw, _ := json.Marshal(map[string]any{
+			"operationName": "UserDashboard",
+			"query":         userDashboardQuery,
+			"variables":     map[string]any{"userId": f.userID},
+		})
+		resp, err := http.Post(srv.URL+"/graphql", "application/json", strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatalf("POST /graphql: %v", err)
+		}
+		defer resp.Body.Close()
+		var parsed gqlResponse
+		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if len(parsed.Errors) != 0 {
+			t.Fatalf("dashboard failed: %+v", parsed.Errors)
+		}
+		n, err := strconv.Atoi(resp.Header.Get("X-DB-Query-Count"))
+		if err != nil {
+			t.Fatalf("missing X-DB-Query-Count header: %v", err)
+		}
+		return n
+	}
+
+	naive := dashboardCount(base)
+	batched := dashboardCount(loader.Middleware(catalogService, base))
+
+	// Naive: 3 product queries; batched: 1. Everything else is identical, so
+	// the difference must be exactly the collapsed product fetches.
+	if batched >= naive {
+		t.Fatalf("expected the DataLoader to reduce queries: naive=%d batched=%d", naive, batched)
+	}
+	if naive-batched != 2 {
+		t.Fatalf("expected 3 product queries to collapse into 1 (diff 2): naive=%d batched=%d", naive, batched)
 	}
 }

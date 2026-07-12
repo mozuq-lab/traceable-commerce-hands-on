@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"traceable-commerce/services/api/graph"
+	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
@@ -87,7 +88,13 @@ func run(logger *slog.Logger) error {
 		playgroundEnabled,
 		logger,
 	)
-	mux.Handle("POST /graphql", gqlServer)
+	// DATALOADER_ENABLED batches OrderItem.product loads per request (M5).
+	// Off = the intentional naive N+1 path from M4.
+	graphqlHandler := gqlServer
+	if os.Getenv("DATALOADER_ENABLED") == "true" {
+		graphqlHandler = loader.Middleware(catalogService, gqlServer)
+	}
+	mux.Handle("POST /graphql", graphqlHandler)
 	if playgroundEnabled {
 		mux.Handle("GET /graphql", graphqltransport.PlaygroundHandler())
 	}

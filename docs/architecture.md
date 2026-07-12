@@ -52,3 +52,11 @@ Decisions are recorded here at the milestone where each item is first implemente
 - **`X-DB-Query-Count` header:** snapshotted by middleware when the response starts — after handlers/resolvers finish querying, before the body is written. Exposed through CORS for the dashboard UI.
 - **`DEMO_DB_DELAY_MS`:** implemented inside `ProductRepository` (a `WithDemoDelay` builder option wired from cmd/api), sleeping before each product query with context cancellation respected. Product lookups only, per plan — the point is multiplying the per-item resolver cost.
 - **The naive resolvers stay naive:** `OrderItem.product` and `Product.stock` keep their one-query-per-item shape on purpose; README flags it as an intentional anti-pattern (M4 acceptance criteria) until M5's DataLoader.
+
+## M5 — DataLoader
+
+- **Loader machinery from `vikstrous/dataloadgen` (v0.0.10):** the batching/scheduling plumbing (time window, thunks, per-request cache) comes from the library gqlgen's own docs recommend; the learning-relevant part — the batch function (dedupe, single `ListByIDs`, order restoration, per-key missing errors) — is hand-written in `graph/loader/batch.go` and is Learner Gap G1.
+- **Request-scoped by construction:** `loader.Middleware` builds fresh loaders per request and stores them in the context. Caches never span requests (stale data / cross-user leaks); the acceptance test pins this.
+- **Fallback instead of a second code path:** `OrderItem.product` asks `loader.For(ctx)`; nil (DATALOADER_ENABLED unset/false) falls through to the naive per-item query. The N+1 path therefore stays exactly as M4 shipped it, togglable at runtime for the lab comparison.
+- **`make lab-reset-g1`:** copies `docs/labs/stubs/g1-batch.go` over the reference implementation; recovery is plain `git checkout -- <file>`. The stub compiles but fails the loader unit tests, giving the learner a red→green loop.
+- **Stock stays N queries:** the loader only covers product lookups (plan scope: 商品IDの一括取得). `Product.stock` keeps one query per product until inventory moves behind gRPC in M8 — the lab points at this as a follow-up question.

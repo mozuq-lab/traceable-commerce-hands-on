@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/graph/model"
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
@@ -57,10 +58,21 @@ func (r *orderResolver) Status(ctx context.Context, obj *order.Order) (model.Ord
 	return status, nil
 }
 
-// Product is the resolver for the product field. It intentionally fetches one
-// product per order item (the N+1 shape M4 measures and M5 fixes with a
-// DataLoader).
+// Product is the resolver for the product field. With DATALOADER_ENABLED the
+// request-scoped loader batches these loads into one query (M5); without it,
+// the naive path issues one query per order item (the N+1 shape M4 measures).
 func (r *orderItemResolver) Product(ctx context.Context, obj *order.Item) (*catalog.Product, error) {
+	if l := loader.For(ctx); l != nil {
+		p, err := l.Products.Load(ctx, obj.ProductID)
+		if errors.Is(err, catalog.ErrNotFound) {
+			return nil, errWithCode(ctx, CodeNotFound, "product not found")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load product: %w", err)
+		}
+		return &p, nil
+	}
+
 	p, err := r.Catalog.Get(ctx, obj.ProductID)
 	if errors.Is(err, catalog.ErrNotFound) {
 		return nil, errWithCode(ctx, CodeNotFound, "product not found")

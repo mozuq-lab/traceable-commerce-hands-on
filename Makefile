@@ -10,10 +10,17 @@ MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
 WITH_ENV := set -o allexport; source .env 2>/dev/null || true; set +o allexport;
 
-.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed
+.PHONY: help bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1
 
 help:
-	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed"
+	@echo "Targets: bootstrap generate fmt lint test test-integration test-e2e up-core down smoke migrate-up migrate-down seed lab-reset-g1"
+
+# Learner Gap G1: replace the DataLoader batch function with the exercise
+# stub. Tests in services/api/graph/loader go red; implement until green.
+# Restore the reference: git checkout -- services/api/graph/loader/batch.go
+lab-reset-g1:
+	cp docs/labs/stubs/g1-batch.go $(API_DIR)/graph/loader/batch.go
+	@echo "G1 stub installed. Run: cd $(API_DIR) && go test ./graph/loader/"
 
 bootstrap:
 	cp -n .env.example .env || true
