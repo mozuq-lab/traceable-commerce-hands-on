@@ -21,6 +21,8 @@ make down        # stop everything
 
 Other commands: `make generate`, `make fmt`, `make lint`, `make test`, `make test-integration`, `make test-e2e`. See `AGENTS.md` for the full expected command surface.
 
+`make test-e2e` runs Playwright against the running stack — start it with `make up-core` (after `make migrate-up && make seed`) first.
+
 ## Repository layout
 
 ```text
@@ -28,9 +30,20 @@ apps/web/             Next.js learning UI
 services/api/         Go API (modular monolith)
 services/inventory/   Go inventory service (joins Docker Compose after M8)
 infra/                OpenTelemetry Collector config
+tests/e2e/            Playwright end-to-end tests
 docs/                  Plan, architecture decisions, lab guides
 scripts/               Smoke test and demo scripts
 ```
+
+## ダッシュボードの使い方
+
+`make up-core` のあと `http://localhost:3000/` を開くと、ユーザーダッシュボードの学習画面が表示される。
+
+1. ユーザーを選んで「ダッシュボードを表示」を押す。
+2. 取得モード（REST / GraphQL）ごとに、HTTPリクエスト数・合計バイト数・所要時間・Trace ID が表示される。
+3. 対応する演習は `docs/labs/` を参照（M2: `m2-rest-dashboard.md`）。
+
+`X-Trace-ID` はM6まではデバッグ用のランダム値で、OpenTelemetry導入後に本物のTrace IDへ置き換わる。
 
 ## チェックポイントの復帰方法
 

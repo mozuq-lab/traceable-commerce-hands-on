@@ -16,6 +16,7 @@ check() {
 }
 
 check "API healthz" "http://localhost:${API_PORT}/healthz"
+check "API REST users" "http://localhost:${API_PORT}/rest/users"
 check "Web home page" "http://localhost:${WEB_PORT}/"
 check "Jaeger UI" "http://localhost:${JAEGER_UI_PORT}/"
 

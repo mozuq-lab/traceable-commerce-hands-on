@@ -32,3 +32,26 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (user.User, err
 	}
 	return u, nil
 }
+
+func (r *UserRepository) List(ctx context.Context) ([]user.User, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, name, email, points FROM users ORDER BY name`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("user: list users: %w", err)
+	}
+	defer rows.Close()
+
+	var users []user.User
+	for rows.Next() {
+		var u user.User
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Points); err != nil {
+			return nil, fmt.Errorf("user: scan user: %w", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("user: iterate users: %w", err)
+	}
+	return users, nil
+}

@@ -9,7 +9,10 @@ import (
 	"traceable-commerce/services/api/internal/inventory"
 )
 
-var ErrEmptyOrder = errors.New("order: at least one item is required")
+var (
+	ErrEmptyOrder      = errors.New("order: at least one item is required")
+	ErrInvalidQuantity = errors.New("order: quantity must be positive")
+)
 
 type CreateItem struct {
 	ProductID string
@@ -33,13 +36,31 @@ func NewService(orders Repository, products catalog.Repository, inv inventory.In
 	return &Service{orders: orders, products: products, inventory: inv}
 }
 
+const (
+	defaultListLimit = 3
+	maxListLimit     = 20
+)
+
+// ListByUser returns the user's most recent orders. A non-positive limit
+// falls back to the dashboard default of 3; anything above 20 is capped so
+// a client cannot request an unbounded result set.
+func (s *Service) ListByUser(ctx context.Context, userID string, limit int) ([]Order, error) {
+	if limit <= 0 {
+		limit = defaultListLimit
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+	return s.orders.ListByUserID(ctx, userID, limit)
+}
+
 func (s *Service) CreateOrder(ctx context.Context, in CreateInput) (Order, error) {
 	if len(in.Items) == 0 {
 		return Order{}, ErrEmptyOrder
 	}
 	for _, item := range in.Items {
 		if item.Quantity <= 0 {
-			return Order{}, fmt.Errorf("order: quantity for product %s must be positive", item.ProductID)
+			return Order{}, fmt.Errorf("%w: product %s", ErrInvalidQuantity, item.ProductID)
 		}
 	}
 

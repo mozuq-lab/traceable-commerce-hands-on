@@ -1,8 +1,123 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import DashboardView from "../components/DashboardView";
+import { listUsers, loadDashboardRest } from "../lib/rest";
+import type { DashboardResult, UserSummary } from "../lib/types";
+import styles from "./page.module.css";
+
+const apiBaseUrl =
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+
+type Mode = "rest" | "graphql";
+
 export default function Home() {
+  const [users, setUsers] = useState<UserSummary[]>([]);
+  const [userId, setUserId] = useState("");
+  const [mode, setMode] = useState<Mode>("rest");
+  const [result, setResult] = useState<DashboardResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    listUsers(apiBaseUrl)
+      .then((list) => {
+        if (!cancelled) {
+          setUsers(list);
+          setUserId((current) => current || (list[0]?.id ?? ""));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError(
+            "ユーザー一覧を取得できませんでした。`make up-core` と `make seed` を実行済みか確認してください。",
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function loadDashboard() {
+    if (!userId) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      // GraphQL mode arrives in M3; the selector already exists so the lab
+      // can compare both modes on the same screen.
+      const loaded = await loadDashboardRest(apiBaseUrl, userId);
+      setResult(loaded);
+    } catch (err) {
+      setResult(null);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
-    <main style={{ fontFamily: "sans-serif", padding: "2rem" }}>
+    <main className={styles.main}>
       <h1>Traceable Commerce Lab</h1>
-      <p>Web UI placeholder — REST/GraphQL dashboard modes arrive in later milestones.</p>
+      <p>
+        同じユーザーダッシュボードを REST と GraphQL
+        で取得し、リクエスト数・転送量・所要時間を比較するための学習用画面です。
+      </p>
+
+      <fieldset className={styles.controls}>
+        <legend>取得モード</legend>
+        <label>
+          <input
+            type="radio"
+            name="mode"
+            value="rest"
+            checked={mode === "rest"}
+            onChange={() => setMode("rest")}
+            data-testid="mode-rest"
+          />
+          REST
+        </label>
+        <label className={styles.disabledOption}>
+          <input type="radio" name="mode" value="graphql" disabled data-testid="mode-graphql" />
+          GraphQL（M3で追加予定）
+        </label>
+      </fieldset>
+
+      <div className={styles.controls}>
+        <label htmlFor="user-select">ユーザー:</label>{" "}
+        <select
+          id="user-select"
+          data-testid="user-select"
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+        >
+          {users.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name}
+            </option>
+          ))}
+        </select>{" "}
+        <button
+          type="button"
+          onClick={loadDashboard}
+          disabled={loading || !userId}
+          data-testid="load-dashboard"
+        >
+          {loading ? "取得中..." : "ダッシュボードを表示"}
+        </button>
+      </div>
+
+      {error && (
+        <p role="alert" data-testid="error" className={styles.error}>
+          {error}
+        </p>
+      )}
+
+      {result && <DashboardView result={result} />}
     </main>
   );
 }

@@ -1,0 +1,45 @@
+// Shared dashboard shapes. Both fetch modes (REST today, GraphQL from M3)
+// normalize their responses into these types so the UI and the e2e tests can
+// compare the two modes directly.
+
+export type UserSummary = {
+  id: string;
+  name: string;
+};
+
+export type DashboardProduct = {
+  id: string;
+  name: string;
+  priceCents: number | null;
+  stock: number | null;
+};
+
+export type DashboardOrderItem = {
+  quantity: number;
+  product: DashboardProduct;
+};
+
+export type DashboardOrder = {
+  id: string;
+  status: string;
+  createdAt: string;
+  items: DashboardOrderItem[];
+};
+
+export type DashboardData = {
+  user: { id: string; name: string; points: number };
+  orders: DashboardOrder[];
+};
+
+export type DashboardMeta = {
+  mode: "rest" | "graphql";
+  requests: number;
+  bytes: number;
+  durationMs: number;
+  traceId: string | null;
+};
+
+export type DashboardResult = {
+  data: DashboardData;
+  meta: DashboardMeta;
+};

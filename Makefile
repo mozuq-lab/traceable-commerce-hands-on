@@ -4,6 +4,7 @@ SHELL := /bin/bash
 API_DIR := services/api
 INVENTORY_DIR := services/inventory
 WEB_DIR := apps/web
+E2E_DIR := tests/e2e
 RUN_DIR := .run
 MIGRATE := $(shell go env GOPATH)/bin/migrate
 MIGRATE_VERSION := v4.19.1
@@ -19,6 +20,7 @@ bootstrap:
 	cd $(API_DIR) && go mod download
 	cd $(INVENTORY_DIR) && go mod download
 	cd $(WEB_DIR) && npm install
+	cd $(E2E_DIR) && npm install && npx playwright install chromium
 	go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 
 generate:
@@ -57,8 +59,15 @@ test-integration:
 	$(WITH_ENV) \
 	cd $(API_DIR) && go test -tags=integration ./...
 
+# Runs Playwright against an already-started stack so the environment under
+# test is the same one the learner explores by hand.
 test-e2e:
-	@echo "no e2e tests configured yet (added starting M2)"
+	@$(WITH_ENV) \
+	curl --silent --fail --max-time 3 "http://localhost:$${API_PORT:-8080}/healthz" > /dev/null \
+		|| { echo "API is not responding. Run 'make up-core' and 'make seed' first."; exit 1; }
+	@curl --silent --fail --max-time 3 "http://localhost:3000/" > /dev/null \
+		|| { echo "Web app is not responding. Run 'make up-core' first."; exit 1; }
+	cd $(E2E_DIR) && npx playwright test
 
 up-core:
 	docker compose up -d postgres otel-collector jaeger

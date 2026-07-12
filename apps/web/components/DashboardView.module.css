@@ -1,0 +1,34 @@
+.root {
+  margin-top: 1.5rem;
+}
+
+.metrics,
+.items {
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+
+.metrics th,
+.metrics td,
+.items th,
+.items td {
+  border: 1px solid #ccc;
+  padding: 0.35rem 0.75rem;
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.metrics th {
+  background: #f4f4f4;
+}
+
+.items thead th {
+  background: #f4f4f4;
+}
+
+.order {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}

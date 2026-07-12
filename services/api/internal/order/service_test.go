@@ -14,6 +14,9 @@ type fakeOrderRepo struct {
 	createCalled bool
 	createErr    error
 	created      order.Order
+	listUserID   string
+	listLimit    int
+	listResult   []order.Order
 }
 
 func (f *fakeOrderRepo) Create(ctx context.Context, o order.Order) (order.Order, error) {
@@ -31,7 +34,9 @@ func (f *fakeOrderRepo) GetByID(ctx context.Context, id string) (order.Order, er
 }
 
 func (f *fakeOrderRepo) ListByUserID(ctx context.Context, userID string, limit int) ([]order.Order, error) {
-	return nil, nil
+	f.listUserID = userID
+	f.listLimit = limit
+	return f.listResult, nil
 }
 
 type fakeCatalogRepo struct {
@@ -172,6 +177,39 @@ func TestCreateOrder_UnknownProduct(t *testing.T) {
 	}
 	if inv.reserveCalled {
 		t.Fatal("Reserve must not be called for an unknown product")
+	}
+}
+
+func TestListByUser_LimitHandling(t *testing.T) {
+	cases := []struct {
+		name      string
+		limit     int
+		wantLimit int
+	}{
+		{name: "zero falls back to default", limit: 0, wantLimit: 3},
+		{name: "negative falls back to default", limit: -5, wantLimit: 3},
+		{name: "explicit limit is passed through", limit: 5, wantLimit: 5},
+		{name: "excessive limit is capped", limit: 500, wantLimit: 20},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orders := &fakeOrderRepo{listResult: []order.Order{{ID: "o1", UserID: "u1"}}}
+			svc := newTestService(&fakeCatalogRepo{}, &fakeInventory{}, orders)
+
+			got, err := svc.ListByUser(context.Background(), "u1", tc.limit)
+			if err != nil {
+				t.Fatalf("ListByUser: %v", err)
+			}
+			if orders.listLimit != tc.wantLimit {
+				t.Fatalf("expected limit %d passed to repository, got %d", tc.wantLimit, orders.listLimit)
+			}
+			if orders.listUserID != "u1" {
+				t.Fatalf("expected user u1 passed to repository, got %q", orders.listUserID)
+			}
+			if len(got) != 1 {
+				t.Fatalf("expected repository result to be returned, got %+v", got)
+			}
+		})
 	}
 }
 
