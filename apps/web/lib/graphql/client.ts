@@ -39,10 +39,11 @@ export async function graphqlRequest<TData, TVariables>(
   query: string,
   operationName: string,
   variables: TVariables,
+  extraHeaders?: Record<string, string>,
 ): Promise<GraphQLOutcome<TData>> {
   const res = await fetch(`${baseUrl}/graphql`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify({ operationName, query, variables }),
   });
   const buf = await res.arrayBuffer();
@@ -63,13 +64,19 @@ export async function graphqlRequest<TData, TVariables>(
 export async function loadDashboardGraphql(
   baseUrl: string,
   userId: string,
+  scenario?: string,
 ): Promise<DashboardResult> {
   const started = performance.now();
 
+  // 障害シナリオ (M9): APIはこのヘッダーを見て意図的な失敗や遅延を注入する。
+  const headers =
+    scenario && scenario !== "normal"
+      ? { "X-Demo-Scenario": scenario }
+      : undefined;
   const outcome = await graphqlRequest<
     UserDashboardQuery,
     UserDashboardQueryVariables
-  >(baseUrl, USER_DASHBOARD_QUERY, "UserDashboard", { userId, first: 3 });
+  >(baseUrl, USER_DASHBOARD_QUERY, "UserDashboard", { userId, first: 3 }, headers);
 
   if (outcome.errors.length > 0 || !outcome.data?.user) {
     throw new GraphQLRequestError(outcome.errors);

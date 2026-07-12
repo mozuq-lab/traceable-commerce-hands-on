@@ -17,6 +17,7 @@ export default function Home() {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [userId, setUserId] = useState("");
   const [mode, setMode] = useState<Mode>("rest");
+  const [scenario, setScenario] = useState("normal");
   const [result, setResult] = useState<DashboardResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +52,8 @@ export default function Home() {
     try {
       const loaded =
         mode === "graphql"
-          ? await loadDashboardGraphql(apiBaseUrl, userId)
-          : await loadDashboardRest(apiBaseUrl, userId);
+          ? await loadDashboardGraphql(apiBaseUrl, userId, scenario)
+          : await loadDashboardRest(apiBaseUrl, userId, scenario);
       setResult(loaded);
     } catch (err) {
       setResult(null);
@@ -94,6 +95,22 @@ export default function Home() {
           />
           GraphQL
         </label>
+      </fieldset>
+
+      <fieldset className={styles.controls}>
+        <legend>障害シナリオ（学習用・本番では無効）</legend>
+        <select
+          data-testid="scenario-select"
+          value={scenario}
+          onChange={(e) => setScenario(e.target.value)}
+        >
+          <option value="normal">normal（注入なし）</option>
+          <option value="n_plus_one">n_plus_one（DataLoaderを一時無効化）</option>
+          <option value="db_slow">db_slow（商品検索を遅くする）</option>
+          <option value="inventory_slow">inventory_slow（在庫gRPCを遅くする）</option>
+          <option value="inventory_error">inventory_error（在庫gRPCを失敗させる）</option>
+          <option value="graphql_partial_error">graphql_partial_error（一部フィールドを失敗させる）</option>
+        </select>
       </fieldset>
 
       <div className={styles.controls}>

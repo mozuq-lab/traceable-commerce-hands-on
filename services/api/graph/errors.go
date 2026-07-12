@@ -13,6 +13,8 @@ const (
 	CodeNotFound          = "NOT_FOUND"
 	CodeBadUserInput      = "BAD_USER_INPUT"
 	CodeInsufficientStock = "INSUFFICIENT_STOCK"
+	// CodeDemoFailure marks errors produced by an injected M9 demo scenario.
+	CodeDemoFailure = "DEMO_FAILURE"
 )
 
 // errWithCode builds a client-safe resolver error. Errors without a code are
@@ -24,4 +26,15 @@ func errWithCode(ctx context.Context, code, message string) *gqlerror.Error {
 		Message:    message,
 		Extensions: map[string]any{"code": code},
 	}
+}
+
+// demoFailsForProduct deterministically selects roughly half of the products
+// for the graphql_partial_error scenario, so re-running the lab reproduces
+// the same failing paths.
+func demoFailsForProduct(id string) bool {
+	var sum int
+	for _, b := range []byte(id) {
+		sum += int(b)
+	}
+	return sum%2 == 0
 }

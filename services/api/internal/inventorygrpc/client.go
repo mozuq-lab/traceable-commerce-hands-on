@@ -11,10 +11,12 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	inventoryv1 "traceable-commerce/proto/inventory/v1"
 	"traceable-commerce/services/api/internal/inventory"
+	"traceable-commerce/services/api/internal/scenario"
 )
 
 const DefaultTimeout = 2 * time.Second
@@ -35,8 +37,18 @@ func New(conn grpc.ClientConnInterface, timeout time.Duration) *Client {
 	return &Client{api: inventoryv1.NewInventoryServiceClient(conn), timeout: timeout}
 }
 
+// withDeadline applies the per-call deadline and forwards an active demo
+// scenario (M9) as gRPC metadata, so the inventory service can inject its
+// own slow/error behavior server-side.
+func (c *Client) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s := scenario.FromContext(ctx); s != scenario.Normal {
+		ctx = metadata.AppendToOutgoingContext(ctx, scenario.Header, string(s))
+	}
+	return context.WithTimeout(ctx, c.timeout)
+}
+
 func (c *Client) GetStock(ctx context.Context, productID string) (inventory.Stock, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := c.withDeadline(ctx)
 	defer cancel()
 
 	resp, err := c.api.GetStock(ctx, &inventoryv1.GetStockRequest{ProductId: productID})
@@ -51,7 +63,7 @@ func (c *Client) GetStock(ctx context.Context, productID string) (inventory.Stoc
 }
 
 func (c *Client) Reserve(ctx context.Context, items []inventory.ReservationItem) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := c.withDeadline(ctx)
 	defer cancel()
 
 	if _, err := c.api.ReserveStock(ctx, &inventoryv1.ReserveStockRequest{Items: toProto(items)}); err != nil {
@@ -61,7 +73,7 @@ func (c *Client) Reserve(ctx context.Context, items []inventory.ReservationItem)
 }
 
 func (c *Client) Release(ctx context.Context, items []inventory.ReservationItem) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := c.withDeadline(ctx)
 	defer cancel()
 
 	if _, err := c.api.ReleaseStock(ctx, &inventoryv1.ReleaseStockRequest{Items: toProto(items)}); err != nil {

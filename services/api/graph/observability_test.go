@@ -5,6 +5,7 @@ package graph_test
 // analyzable. All tests run on an in-memory exporter.
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"traceable-commerce/services/api/graph"
+	"traceable-commerce/services/api/internal/scenario"
 	graphqltransport "traceable-commerce/services/api/internal/transport/graphql"
 )
 
@@ -203,5 +205,70 @@ func TestComplexityLimitRejectsExpensiveQueries(t *testing.T) {
 	}
 	if len(resp.Data) != 0 && string(resp.Data) != "null" {
 		t.Fatalf("expected no data, got %s", resp.Data)
+	}
+}
+
+// M9: the graphql_partial_error scenario produces field-level failures with
+// HTTP 200 — visible in the errors array (with paths) and on the spans, not
+// in any status code.
+func TestScenarioGraphQLPartialError(t *testing.T) {
+	captureSpans(t)
+	handler := graphqltransport.NewServer(
+		graph.NewExecutableSchema(graph.Config{Resolvers: dashboardResolver(t)}),
+		graphqltransport.Config{},
+		slog.New(slog.DiscardHandler),
+	)
+	mux := http.NewServeMux()
+	mux.Handle("POST /graphql", handler)
+	srv := httptest.NewServer(scenario.Middleware(mux))
+	t.Cleanup(srv.Close)
+
+	raw, _ := json.Marshal(map[string]any{
+		"operationName": "UserDashboard",
+		"query":         userDashboardQuery,
+		"variables":     map[string]any{"userId": "u1"},
+	})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/graphql", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Demo-Scenario", "graphql_partial_error")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /graphql: %v", err)
+	}
+	defer resp.Body.Close()
+	var parsed gqlResponse
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", resp.StatusCode)
+	}
+	if len(parsed.Errors) == 0 {
+		t.Fatal("expected injected field errors")
+	}
+	if code := parsed.Errors[0].Extensions["code"]; code != "DEMO_FAILURE" {
+		t.Fatalf("expected DEMO_FAILURE code, got %v", parsed.Errors[0])
+	}
+	// Without the header the same request succeeds.
+	plain, _ := json.Marshal(map[string]any{
+		"operationName": "UserDashboard",
+		"query":         userDashboardQuery,
+		"variables":     map[string]any{"userId": "u1"},
+	})
+	okResp, err := http.Post(srv.URL+"/graphql", "application/json", strings.NewReader(string(plain)))
+	if err != nil {
+		t.Fatalf("POST /graphql: %v", err)
+	}
+	defer okResp.Body.Close()
+	var okParsed gqlResponse
+	if err := json.NewDecoder(okResp.Body).Decode(&okParsed); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(okParsed.Errors) != 0 {
+		t.Fatalf("expected no errors without the scenario header, got %+v", okParsed.Errors)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/scenario"
 )
 
 type ProductRepository struct {
@@ -31,14 +32,22 @@ func (r *ProductRepository) WithDemoDelay(d time.Duration) *ProductRepository {
 	return r
 }
 
+// scenarioDBSlowDelay is what the db_slow demo scenario (M9) adds to every
+// product query for the affected request only.
+const scenarioDBSlowDelay = 300 * time.Millisecond
+
 func (r *ProductRepository) sleep(ctx context.Context) error {
-	if r.demoDelay <= 0 {
+	delay := r.demoDelay
+	if scenario.FromContext(ctx) == scenario.DBSlow && delay < scenarioDBSlowDelay {
+		delay = scenarioDBSlowDelay
+	}
+	if delay <= 0 {
 		return nil
 	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(r.demoDelay):
+	case <-time.After(delay):
 		return nil
 	}
 }

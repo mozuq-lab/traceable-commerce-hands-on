@@ -5,8 +5,10 @@ package server
 import (
 	"context"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	inventoryv1 "traceable-commerce/proto/inventory/v1"
@@ -19,16 +21,61 @@ type StockStore interface {
 	Release(ctx context.Context, items []stock.ReservationItem) error
 }
 
+// scenarioMetadataKey matches the API's X-Demo-Scenario header (M9).
+const scenarioMetadataKey = "x-demo-scenario"
+
+// DemoConfig controls the failure-injection behavior this server honors.
+// Enabled must be false in production-like environments (M9 kill switch).
+type DemoConfig struct {
+	Enabled bool
+	// SlowDelay is how long inventory_slow stalls each RPC. Choose it above
+	// the API's deadline to demonstrate DEADLINE_EXCEEDED.
+	SlowDelay time.Duration
+}
+
 type InventoryServer struct {
 	inventoryv1.UnimplementedInventoryServiceServer
 	store StockStore
+	demo  DemoConfig
 }
 
-func New(store StockStore) *InventoryServer {
-	return &InventoryServer{store: store}
+func New(store StockStore, demo DemoConfig) *InventoryServer {
+	return &InventoryServer{store: store, demo: demo}
+}
+
+// applyScenario injects the requested failure before the real work happens.
+func (s *InventoryServer) applyScenario(ctx context.Context) error {
+	if !s.demo.Enabled {
+		return nil
+	}
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return nil
+	}
+	values := md.Get(scenarioMetadataKey)
+	if len(values) == 0 {
+		return nil
+	}
+	switch values[0] {
+	case "inventory_slow":
+		select {
+		case <-time.After(s.demo.SlowDelay):
+			return nil
+		case <-ctx.Done():
+			// The caller's deadline fired while we were stalling — exactly
+			// the DEADLINE_EXCEEDED the lab wants to observe.
+			return status.FromContextError(ctx.Err()).Err()
+		}
+	case "inventory_error":
+		return status.Error(codes.Internal, "injected inventory failure (demo scenario)")
+	}
+	return nil
 }
 
 func (s *InventoryServer) GetStock(ctx context.Context, req *inventoryv1.GetStockRequest) (*inventoryv1.GetStockResponse, error) {
+	if err := s.applyScenario(ctx); err != nil {
+		return nil, err
+	}
 	if req.GetProductId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "product_id is required")
 	}
@@ -44,6 +91,9 @@ func (s *InventoryServer) GetStock(ctx context.Context, req *inventoryv1.GetStoc
 }
 
 func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStockRequest) (*inventoryv1.ReserveStockResponse, error) {
+	if err := s.applyScenario(ctx); err != nil {
+		return nil, err
+	}
 	items, err := toItems(req.GetItems())
 	if err != nil {
 		return nil, err
@@ -55,6 +105,9 @@ func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.Res
 }
 
 func (s *InventoryServer) ReleaseStock(ctx context.Context, req *inventoryv1.ReleaseStockRequest) (*inventoryv1.ReleaseStockResponse, error) {
+	if err := s.applyScenario(ctx); err != nil {
+		return nil, err
+	}
 	items, err := toItems(req.GetItems())
 	if err != nil {
 		return nil, err

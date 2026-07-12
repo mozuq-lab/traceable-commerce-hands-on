@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -80,10 +82,21 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	// Failure injection (M9) is honored only outside production.
+	demoSlow := 2500 * time.Millisecond
+	if raw := os.Getenv("INVENTORY_DEMO_SLOW_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("invalid INVENTORY_DEMO_SLOW_MS %q: %w", raw, err)
+		}
+		demoSlow = time.Duration(ms) * time.Millisecond
+	}
+	demo := server.DemoConfig{Enabled: appEnv != "production", SlowDelay: demoSlow}
+
 	// The otelgrpc stats handler creates the server span per RPC and picks
 	// up the W3C trace context propagated in gRPC metadata by the API.
 	grpcServer := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()))
-	inventoryv1.RegisterInventoryServiceServer(grpcServer, server.New(postgres.NewRepository(pool)))
+	inventoryv1.RegisterInventoryServiceServer(grpcServer, server.New(postgres.NewRepository(pool), demo))
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(grpcServer, healthServer)

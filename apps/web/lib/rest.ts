@@ -24,8 +24,11 @@ export class ApiError extends Error {
 
 // Reads the whole body as bytes first so the dashboard can report exactly
 // how many bytes each mode transferred.
-async function fetchJson<T>(url: string): Promise<FetchOutcome<T>> {
-  const res = await fetch(url);
+async function fetchJson<T>(
+  url: string,
+  headers?: Record<string, string>,
+): Promise<FetchOutcome<T>> {
+  const res = await fetch(url, headers ? { headers } : undefined);
   const buf = await res.arrayBuffer();
   const text = new TextDecoder().decode(buf);
   const body = text ? JSON.parse(text) : null;
@@ -75,7 +78,13 @@ export async function listUsers(baseUrl: string): Promise<UserSummary[]> {
 export async function loadDashboardRest(
   baseUrl: string,
   userId: string,
+  scenario?: string,
 ): Promise<DashboardResult> {
+  // 障害シナリオ (M9): APIはこのヘッダーを見て意図的な失敗や遅延を注入する。
+  const headers =
+    scenario && scenario !== "normal"
+      ? { "X-Demo-Scenario": scenario }
+      : undefined;
   const started = performance.now();
   let requests = 0;
   let bytes = 0;
@@ -93,11 +102,12 @@ export async function loadDashboardRest(
   };
 
   const user = track(
-    await fetchJson<RestUser>(`${baseUrl}/rest/users/${userId}`),
+    await fetchJson<RestUser>(`${baseUrl}/rest/users/${userId}`, headers),
   );
   const { orders } = track(
     await fetchJson<{ orders: RestOrder[] }>(
       `${baseUrl}/rest/users/${userId}/orders?limit=3`,
+      headers,
     ),
   );
 
@@ -109,6 +119,7 @@ export async function loadDashboardRest(
     const { products } = track(
       await fetchJson<{ products: RestProduct[] }>(
         `${baseUrl}/rest/products?ids=${productIds.join(",")}`,
+        headers,
       ),
     );
     for (const p of products) {

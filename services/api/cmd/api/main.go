@@ -26,6 +26,7 @@ import (
 	"traceable-commerce/services/api/internal/observability"
 	"traceable-commerce/services/api/internal/order"
 	"traceable-commerce/services/api/internal/persistence/postgres"
+	"traceable-commerce/services/api/internal/scenario"
 	"traceable-commerce/services/api/internal/tracing"
 	"traceable-commerce/services/api/internal/transport"
 	graphqltransport "traceable-commerce/services/api/internal/transport/graphql"
@@ -190,6 +191,11 @@ func run(logger *slog.Logger) error {
 	var handler http.Handler = mux
 	handler = transport.WithDBQueryCount(handler)
 	handler = transport.WithTraceID(handler, appEnv != "production")
+	// Failure injection (M9): the scenario switchboard simply is not mounted
+	// in production, so the header has no effect there.
+	if appEnv != "production" {
+		handler = scenario.Middleware(handler)
+	}
 	handler = transport.WithRouteSpanName(mux, handler)
 	handler = otelhttp.NewHandler(handler, "http.server")
 	handler = transport.WithCORS(handler, corsOrigin)

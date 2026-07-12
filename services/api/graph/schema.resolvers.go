@@ -15,6 +15,7 @@ import (
 	"traceable-commerce/services/api/internal/catalog"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
+	"traceable-commerce/services/api/internal/scenario"
 	"traceable-commerce/services/api/internal/user"
 
 	"go.opentelemetry.io/otel"
@@ -88,8 +89,14 @@ func (r *orderItemResolver) Product(ctx context.Context, obj *order.Item) (*cata
 	return &p, nil
 }
 
-// Stock is the resolver for the stock field.
+// Stock is the resolver for the stock field. The graphql_partial_error demo
+// scenario (M9) fails a deterministic subset of stock lookups: HTTP stays
+// 200, the errors array points at the failed paths, and non-null propagation
+// nulls the user subtree — the case status-code monitoring never sees.
 func (r *productResolver) Stock(ctx context.Context, obj *catalog.Product) (int, error) {
+	if scenario.FromContext(ctx) == scenario.GraphQLPartialError && demoFailsForProduct(obj.ID) {
+		return 0, errWithCode(ctx, CodeDemoFailure, "stock lookup failed (demo scenario)")
+	}
 	s, err := r.Inventory.GetStock(ctx, obj.ID)
 	if errors.Is(err, inventory.ErrProductNotFound) {
 		return 0, errWithCode(ctx, CodeNotFound, "stock not found")
