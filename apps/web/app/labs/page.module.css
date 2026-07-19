@@ -1,0 +1,74 @@
+.main {
+  font-family: var(--font-geist-sans, sans-serif);
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+}
+
+.card {
+  margin: 2rem 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.card h2 {
+  margin-top: 0;
+}
+
+.controls {
+  margin: 0.75rem 0;
+}
+
+.controls label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.controls input[type="text"],
+.controls textarea {
+  width: 100%;
+  font-family: inherit;
+  font-size: 1rem;
+  padding: 0.4rem 0.5rem;
+  box-sizing: border-box;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 640px) {
+  .compare {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.compareColumn {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #eee;
+  border-radius: 6px;
+}
+
+.compareColumn h4 {
+  margin-top: 0;
+}
+
+.note {
+  font-size: 0.85rem;
+  color: #555;
+}
+
+.expected {
+  margin: 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.expected summary {
+  cursor: pointer;
+  font-weight: 600;
+}

@@ -31,6 +31,19 @@ type Config struct {
 	// OTLPEndpoint is the collector's gRPC endpoint, e.g. "localhost:4317".
 	// Scheme prefixes are tolerated and stripped.
 	OTLPEndpoint string
+	// SamplerRatio selects the trace sampler. nil (unset TRACE_SAMPLER_RATIO)
+	// keeps the local-learning default of AlwaysSample; a value in [0, 1]
+	// switches to ParentBased(TraceIDRatioBased) for production-like setups.
+	SamplerRatio *float64
+}
+
+// sampler returns AlwaysSample unless a ratio is configured; ratio mode is
+// ParentBased so a child never contradicts its parent's decision (plan 11.7).
+func sampler(cfg Config) sdktrace.Sampler {
+	if cfg.SamplerRatio == nil {
+		return sdktrace.AlwaysSample()
+	}
+	return sdktrace.ParentBased(sdktrace.TraceIDRatioBased(*cfg.SamplerRatio))
 }
 
 // Setup installs a global tracer provider exporting OTLP to the collector,
@@ -66,8 +79,9 @@ func Setup(ctx context.Context, cfg Config, logger *slog.Logger) (func(context.C
 
 	provider := sdktrace.NewTracerProvider(
 		// Local learning environment: sample everything (plan 11.7).
-		// Production-like setups switch to ParentBased+Ratio via config.
-		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		// Production-like setups switch to ParentBased+Ratio via config
+		// (TRACE_SAMPLER_RATIO).
+		sdktrace.WithSampler(sampler(cfg)),
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
 	)

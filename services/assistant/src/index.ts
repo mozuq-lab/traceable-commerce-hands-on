@@ -11,6 +11,9 @@ import { createServer } from "./server.js";
 const port = Number(process.env.ASSISTANT_PORT ?? "8082");
 const graphqlUrl =
   process.env.ASSISTANT_GRAPHQL_URL ?? "http://localhost:8080/graphql";
+// Browser origin allowed to call this service directly (the AI Support
+// screen, plan B4/B6). Same default as the api service's CORS_ALLOWED_ORIGIN.
+const corsOrigin = process.env.ASSISTANT_CORS_ORIGIN || "http://localhost:3000";
 
 // LLM_PROVIDER=fake (default, no key) | openai (Responses API, needs
 // OPENAI_API_KEY). Both sit behind the same Provider interface, so the trace
@@ -39,12 +42,15 @@ switch (process.env.LLM_PROVIDER ?? "fake") {
 // Langfuse is optional: without keys this is a no-op recorder.
 const recorder = recorderFromEnv(process.env);
 
-const server = createServer({
-  provider,
-  promptVersion,
-  recorder,
-  getOrderStatus: makeGetOrderStatus(graphqlUrl),
-});
+const server = createServer(
+  {
+    provider,
+    promptVersion,
+    recorder,
+    getOrderStatus: makeGetOrderStatus(graphqlUrl),
+  },
+  corsOrigin,
+);
 
 server.listen(port, () => {
   console.log(

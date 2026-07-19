@@ -12,7 +12,8 @@ export type ProviderRequest = {
   // Present on the second turn, after the tool ran.
   toolResult?: ToolResult;
   // Opaque provider state carried from the tool_call decision into the
-  // second turn (e.g. OpenAI's previous_response_id). Fake ignores it.
+  // second turn (e.g. OpenAI's call_id/name/arguments, replayed stateless
+  // rather than referenced via previous_response_id). Fake ignores it.
   state?: unknown;
 };
 

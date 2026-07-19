@@ -10,12 +10,14 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
 	inventoryv1 "traceable-commerce/proto/inventory/v1"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/inventorygrpc"
+	"traceable-commerce/services/api/internal/scenario"
 )
 
 // stubServer lets each test script the gRPC responses.
@@ -96,6 +98,57 @@ func TestStatusMappingBackToDomainErrors(t *testing.T) {
 				t.Fatalf("expected %v, got %v", tc.wantErr, err)
 			}
 		})
+	}
+}
+
+// TestBrokenPropagationStillForwardsScenarioMetadata proves the extraction
+// into outgoingContext did not regress the real call path: the inventory
+// server must still see x-demo-scenario even though the client also clears
+// the outgoing span context for this scenario.
+func TestBrokenPropagationStillForwardsScenarioMetadata(t *testing.T) {
+	var gotMD metadata.MD
+	client := newClient(t, &stubServer{
+		getStock: func(ctx context.Context, req *inventoryv1.GetStockRequest) (*inventoryv1.GetStockResponse, error) {
+			gotMD, _ = metadata.FromIncomingContext(ctx)
+			return &inventoryv1.GetStockResponse{ProductId: req.GetProductId()}, nil
+		},
+	}, time.Second)
+
+	ctx := scenario.With(context.Background(), scenario.BrokenPropagation)
+	if _, err := client.GetStock(ctx, "p1"); err != nil {
+		t.Fatalf("GetStock: %v", err)
+	}
+
+	if got := gotMD.Get(scenario.Header); len(got) != 1 || got[0] != string(scenario.BrokenPropagation) {
+		t.Fatalf("expected scenario metadata forwarded, got %v", got)
+	}
+}
+
+// TestBrokenPropagationStillHonorsDeadline proves clearing the span context
+// did not change the per-call deadline wiring (plan requirement: "preserve
+// deadline behavior exactly").
+func TestBrokenPropagationStillHonorsDeadline(t *testing.T) {
+	client := newClient(t, &stubServer{
+		getStock: func(ctx context.Context, _ *inventoryv1.GetStockRequest) (*inventoryv1.GetStockResponse, error) {
+			select {
+			case <-time.After(500 * time.Millisecond):
+				return &inventoryv1.GetStockResponse{}, nil
+			case <-ctx.Done():
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+		},
+	}, 50*time.Millisecond)
+
+	ctx := scenario.With(context.Background(), scenario.BrokenPropagation)
+	start := time.Now()
+	_, err := client.GetStock(ctx, "p1")
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("deadline did not bound the call: took %v", elapsed)
 	}
 }
 

@@ -3,6 +3,8 @@ import type {
   DashboardOrder,
   DashboardProduct,
   DashboardResult,
+  DemoConfig,
+  Product,
   UserSummary,
 } from "./types";
 
@@ -12,6 +14,11 @@ type FetchOutcome<T> = {
   traceId: string | null;
   dbQueries: number | null;
 };
+
+// AGENTS.md requires every network client to use a timeout. 10s is generous
+// for the local api/inventory stack but still bounds a hung request so the
+// UI surfaces an error instead of spinning forever.
+const DATA_FETCH_TIMEOUT_MS = 10_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -28,7 +35,10 @@ async function fetchJson<T>(
   url: string,
   headers?: Record<string, string>,
 ): Promise<FetchOutcome<T>> {
-  const res = await fetch(url, headers ? { headers } : undefined);
+  const res = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(DATA_FETCH_TIMEOUT_MS),
+  });
   const buf = await res.arrayBuffer();
   const text = new TextDecoder().decode(buf);
   const body = text ? JSON.parse(text) : null;
@@ -70,6 +80,29 @@ export async function listUsers(baseUrl: string): Promise<UserSummary[]> {
     `${baseUrl}/rest/users`,
   );
   return data.users;
+}
+
+// The Create Order screen's product picker needs the whole catalog, so this
+// omits the ids filter entirely (GET /rest/products with no ids param lists
+// everything).
+export async function loadProducts(baseUrl: string): Promise<Product[]> {
+  const { data } = await fetchJson<{ products: RestProduct[] }>(
+    `${baseUrl}/rest/products`,
+  );
+  return data.products.map((p) => ({
+    id: p.id,
+    name: p.name,
+    priceCents: p.price_cents,
+    stock: p.stock,
+  }));
+}
+
+// Non-secret runtime flags the Create Order screen displays (e.g. an
+// "inventory-mode" chip) so a learner can see which backend mode served
+// their request.
+export async function loadDemoConfig(baseUrl: string): Promise<DemoConfig> {
+  const { data } = await fetchJson<DemoConfig>(`${baseUrl}/rest/demo/config`);
+  return data;
 }
 
 // REST mode needs one request per resource: the user, their orders, then the

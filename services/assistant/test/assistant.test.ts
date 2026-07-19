@@ -91,6 +91,33 @@ describe("answerQuestion", () => {
   });
 });
 
+describe("answerQuestion provider metadata", () => {
+  it("reports the fake provider's name with no model or usage (B4 contract)", async () => {
+    const d = deps({ ok: false, reason: "error" });
+
+    const result = await answerQuestion(d, "こんにちは");
+
+    expect(result.provider).toBe("fake");
+    expect(result.model).toBeNull();
+    expect(result.usage).toBeNull();
+  });
+
+  it("still reports the fake provider after a tool call", async () => {
+    const d = deps({
+      ok: true,
+      orderId: ORDER_ID,
+      status: "SHIPPED",
+      createdAt: "2026-07-12T09:00:00Z",
+    });
+
+    const result = await answerQuestion(d, `注文 ${ORDER_ID} の状態は？`);
+
+    expect(result.provider).toBe("fake");
+    expect(result.model).toBeNull();
+    expect(result.usage).toBeNull();
+  });
+});
+
 describe("M15 final-exam fault: assistant_guessing", () => {
   it("fabricates a status after tool failure — and the grounding score catches it", async () => {
     const guessing = {

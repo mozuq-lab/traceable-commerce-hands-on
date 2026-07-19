@@ -60,7 +60,11 @@ describe("OpenAIProvider", () => {
       type: "tool_call",
       tool: "get_order_status",
       orderId: ORDER_ID,
-      state: { responseId: "resp_1", callId: "call_1" },
+      state: {
+        callId: "call_1",
+        name: "get_order_status",
+        argumentsRaw: JSON.stringify({ order_id: ORDER_ID }),
+      },
     });
     expect(requests[0].auth).toBe("Bearer test-key");
     expect(requests[0].body.model).toBe("gpt-test");
@@ -68,7 +72,7 @@ describe("OpenAIProvider", () => {
     expect(provider.lastTurn?.usage).toEqual({ inputTokens: 42, outputTokens: 7 });
   });
 
-  it("sends the tool result with previous_response_id on turn two", async () => {
+  it("sends the full history instead of previous_response_id on turn two", async () => {
     nextResponse = {
       id: "resp_2",
       output: [
@@ -79,19 +83,34 @@ describe("OpenAIProvider", () => {
       ],
     };
     const provider = newProvider();
+    const question = `注文 ${ORDER_ID}`;
+    const argumentsRaw = JSON.stringify({ order_id: ORDER_ID });
 
     const decision = await provider.decide({
-      question: `注文 ${ORDER_ID}`,
+      question,
       toolResult: { ok: true, orderId: ORDER_ID, status: "SHIPPED", createdAt: "2026-07-12" },
-      state: { responseId: "resp_1", callId: "call_1" },
+      state: { callId: "call_1", name: "get_order_status", argumentsRaw },
     });
 
     expect(decision).toEqual({ type: "answer", text: "発送済みです。" });
-    expect(requests[0].body.previous_response_id).toBe("resp_1");
-    expect(requests[0].body.input[0]).toMatchObject({
-      type: "function_call_output",
-      call_id: "call_1",
-    });
+    // Stateless: no previous_response_id — OpenRouter's Responses API beta
+    // rejects it. The full history is replayed instead.
+    expect(requests[0].body.previous_response_id).toBeUndefined();
+    expect(requests[0].body.instructions).toBeTruthy();
+    expect(requests[0].body.input).toEqual([
+      { role: "user", content: question },
+      {
+        type: "function_call",
+        call_id: "call_1",
+        name: "get_order_status",
+        arguments: argumentsRaw,
+      },
+      {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: JSON.stringify({ ok: true, orderId: ORDER_ID, status: "SHIPPED", createdAt: "2026-07-12" }),
+      },
+    ]);
   });
 
   it("throws on API errors instead of fabricating an answer", async () => {

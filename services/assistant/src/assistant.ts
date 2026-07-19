@@ -23,6 +23,11 @@ export type AskResult = {
   answer: string;
   toolCalls: number;
   traceId: string | null;
+  // Metadata for the UI's provider/usage chip (plan B4/B6). fake never sets
+  // model/usage; openai's provider.lastTurn supplies both after a turn.
+  provider: string;
+  model: string | null;
+  usage: { inputTokens: number; outputTokens: number } | null;
 };
 
 export class ValidationError extends Error {}
@@ -102,7 +107,23 @@ export async function answerQuestion(
         traceId,
         evaluateAnswer({ answer: decision.text, toolCalls, toolResult, decision }),
       );
-      return { answer: decision.text, toolCalls, traceId };
+      // provider.lastTurn (when the provider has one) reflects whichever
+      // generate() call produced this answer — turn two after a tool call,
+      // turn one otherwise — since decide() overwrites it every call.
+      const turn = lastTurnInfo(deps.provider);
+      const usage =
+        typeof turn?.usage?.inputTokens === "number" &&
+        typeof turn?.usage?.outputTokens === "number"
+          ? { inputTokens: turn.usage.inputTokens, outputTokens: turn.usage.outputTokens }
+          : null;
+      return {
+        answer: decision.text,
+        toolCalls,
+        traceId,
+        provider: deps.provider.name,
+        model: turn?.model ?? null,
+        usage,
+      };
     } catch (err) {
       span.recordException(err as Error);
       span.setStatus({ code: SpanStatusCode.ERROR, message: "support answer failed" });

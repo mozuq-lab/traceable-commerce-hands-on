@@ -100,3 +100,31 @@ func (r *ProductRepository) ListByIDs(ctx context.Context, ids []string) (_ []ca
 	}
 	return products, rows.Err()
 }
+
+// ListAll returns every product in the catalog, ordered by name. Used by the
+// REST products endpoint when the caller omits the ids filter.
+func (r *ProductRepository) ListAll(ctx context.Context) (_ []catalog.Product, err error) {
+	ctx, span := startSpan(ctx, "repository.products.list_all", "catalog")
+	defer func() { endSpan(span, err) }()
+
+	if err := r.sleep(ctx); err != nil {
+		return nil, fmt.Errorf("catalog: demo delay: %w", err)
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, name, price_cents FROM products ORDER BY name`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list all products: %w", err)
+	}
+	defer rows.Close()
+
+	var products []catalog.Product
+	for rows.Next() {
+		var p catalog.Product
+		if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents); err != nil {
+			return nil, fmt.Errorf("catalog: scan product: %w", err)
+		}
+		products = append(products, p)
+	}
+	return products, rows.Err()
+}

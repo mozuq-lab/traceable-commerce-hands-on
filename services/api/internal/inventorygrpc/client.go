@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -37,14 +38,30 @@ func New(conn grpc.ClientConnInterface, timeout time.Duration) *Client {
 	return &Client{api: inventoryv1.NewInventoryServiceClient(conn), timeout: timeout}
 }
 
-// withDeadline applies the per-call deadline and forwards an active demo
-// scenario (M9) as gRPC metadata, so the inventory service can inject its
-// own slow/error behavior server-side.
-func (c *Client) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
-	if s := scenario.FromContext(ctx); s != scenario.Normal {
-		ctx = metadata.AppendToOutgoingContext(ctx, scenario.Header, string(s))
+// outgoingContext forwards an active demo scenario (M9) as gRPC metadata, so
+// the inventory service can inject its own slow/error behavior server-side.
+//
+// broken_propagation additionally clears the outgoing span context: the RPC
+// starts a fresh trace on the inventory side instead of continuing the order
+// trace, deliberately producing the "trace 千切れ" symptom (ch03 §2 / ch09).
+// The scenario metadata is still forwarded even in this case — that is the
+// only way learners can find the orphaned inventory span afterwards, via its
+// app.scenario tag, since the trace ID no longer links it back to the order.
+func outgoingContext(ctx context.Context) context.Context {
+	s := scenario.FromContext(ctx)
+	if s == scenario.Normal {
+		return ctx
 	}
-	return context.WithTimeout(ctx, c.timeout)
+	ctx = metadata.AppendToOutgoingContext(ctx, scenario.Header, string(s))
+	if s == scenario.BrokenPropagation {
+		ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+	}
+	return ctx
+}
+
+// withDeadline applies the per-call deadline on top of outgoingContext.
+func (c *Client) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(outgoingContext(ctx), c.timeout)
 }
 
 func (c *Client) GetStock(ctx context.Context, productID string) (inventory.Stock, error) {

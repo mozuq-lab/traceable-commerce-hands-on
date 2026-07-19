@@ -84,6 +84,17 @@ services:
       - tempo
       - prometheus
 
+  # --- async profile (x1 lab): SQS-compatible queue for order-created
+  # events. services/api's eventsqs publisher and services/worker's
+  # consumer both talk to it via *_SQS_ENDPOINT / WORKER_SQS_ENDPOINT
+  # (default http://localhost:9324); neither needs real AWS credentials.
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.7.1
+    profiles: ["async"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9324:9324"
+
 volumes:
   postgres-data:
   tempo-data:

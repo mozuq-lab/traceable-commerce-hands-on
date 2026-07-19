@@ -72,6 +72,14 @@ func (f *fakeCatalog) ListByIDs(ctx context.Context, ids []string) ([]catalog.Pr
 	return out, nil
 }
 
+func (f *fakeCatalog) ListAll(ctx context.Context) ([]catalog.Product, error) {
+	out := make([]catalog.Product, 0, len(f.products))
+	for _, p := range f.products {
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 type fakeStock struct {
 	stocks map[string]inventory.Stock
 }
@@ -89,6 +97,7 @@ type deps struct {
 	orders  *fakeOrders
 	catalog *fakeCatalog
 	stock   *fakeStock
+	demo    rest.DemoConfig
 }
 
 func newServer(t *testing.T, d deps) *httptest.Server {
@@ -107,7 +116,7 @@ func newServer(t *testing.T, d deps) *httptest.Server {
 	}
 	mux := http.NewServeMux()
 	logger := slog.New(slog.DiscardHandler)
-	rest.New(d.users, d.orders, d.catalog, d.stock, logger).Register(mux)
+	rest.New(d.users, d.orders, d.catalog, d.stock, logger, d.demo).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -250,11 +259,72 @@ func TestListProducts_JoinsStockAndOmitsUnknown(t *testing.T) {
 func TestListProducts_RequiresIDs(t *testing.T) {
 	srv := newServer(t, deps{})
 
-	for _, path := range []string{"/rest/products", "/rest/products?ids=", "/rest/products?ids=,,"} {
+	// An explicit but empty ids parameter is still treated as a client
+	// error; only a fully absent ids param means "list everything" (see
+	// TestListProducts_NoIDsReturnsAll).
+	for _, path := range []string{"/rest/products?ids=", "/rest/products?ids=,,"} {
 		status, _ := getJSON(t, srv.URL+path)
 		if status != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d", path, status)
 		}
+	}
+}
+
+// TestListProducts_NoIDsReturnsAll: the Create Order screen (B5) needs the
+// full catalog to populate its product select, so a request with no ids
+// query parameter at all lists every product instead of failing.
+func TestListProducts_NoIDsReturnsAll(t *testing.T) {
+	srv := newServer(t, deps{
+		catalog: &fakeCatalog{products: map[string]catalog.Product{
+			"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+			"p2": {ID: "p2", Name: "Gadget", PriceCents: 2000},
+		}},
+		stock: &fakeStock{stocks: map[string]inventory.Stock{
+			"p1": {ProductID: "p1", AvailableQuantity: 7, ReservedQuantity: 1},
+			"p2": {ProductID: "p2", AvailableQuantity: 3, ReservedQuantity: 0},
+		}},
+	})
+
+	status, body := getJSON(t, srv.URL+"/rest/products")
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got %d", status)
+	}
+	products, _ := body["products"].([]any)
+	if len(products) != 2 {
+		t.Fatalf("expected all seeded products, got %v", body)
+	}
+	stockByID := map[string]float64{}
+	for _, raw := range products {
+		p := raw.(map[string]any)
+		stockByID[p["id"].(string)] = p["stock"].(float64)
+	}
+	if stockByID["p1"] != 7 || stockByID["p2"] != 3 {
+		t.Fatalf("expected stock joined for every product, got %v", stockByID)
+	}
+}
+
+// TestDemoConfig_ReturnsInjectedValues: the values come from the Handler
+// struct (injected by main.go), never re-read from the environment inside
+// the handler.
+func TestDemoConfig_ReturnsInjectedValues(t *testing.T) {
+	srv := newServer(t, deps{demo: rest.DemoConfig{
+		InventoryMode:     "grpc",
+		DataloaderEnabled: true,
+		AppEnv:            "staging",
+	}})
+
+	status, body := getJSON(t, srv.URL+"/rest/demo/config")
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got %d", status)
+	}
+	if body["inventoryMode"] != "grpc" {
+		t.Fatalf("expected inventoryMode=grpc, got %v", body["inventoryMode"])
+	}
+	if body["dataloaderEnabled"] != true {
+		t.Fatalf("expected dataloaderEnabled=true, got %v", body["dataloaderEnabled"])
+	}
+	if body["appEnv"] != "staging" {
+		t.Fatalf("expected appEnv=staging, got %v", body["appEnv"])
 	}
 }
 

@@ -1,15 +1,9 @@
+import { statusLabels } from "../lib/status-labels";
 import type { DashboardResult } from "../lib/types";
 import styles from "./DashboardView.module.css";
 
 const jaegerBaseUrl =
   process.env.NEXT_PUBLIC_JAEGER_UI_URL ?? "http://localhost:16686";
-
-const statusLabels: Record<string, string> = {
-  pending: "処理待ち",
-  confirmed: "確定",
-  shipped: "発送済み",
-  cancelled: "キャンセル",
-};
 
 function formatYen(cents: number | null): string {
   if (cents === null) {

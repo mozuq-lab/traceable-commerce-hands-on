@@ -80,6 +80,7 @@ func newFixture(t *testing.T) fixture {
 		catalog.NewService(postgres.NewProductRepository(pool)),
 		inventoryClient,
 		slog.New(slog.DiscardHandler),
+		rest.DemoConfig{InventoryMode: "local", DataloaderEnabled: false, AppEnv: "test"},
 	)
 	mux := http.NewServeMux()
 	handler.Register(mux)

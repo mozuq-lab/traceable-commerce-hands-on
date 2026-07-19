@@ -52,6 +52,17 @@ export type OpenAITurnInfo = {
   usage?: { inputTokens?: number; outputTokens?: number };
 };
 
+// Opaque state (see ProviderRequest.state) carried from the turn-1 tool_call
+// decision into turn 2. Stateless design: turn 2 replays the whole history
+// (user question + the echoed function_call + its output) instead of
+// referencing turn 1 via previous_response_id, so callId/name/argumentsRaw
+// must all be preserved verbatim to reconstruct that history.
+type OpenAIState = {
+  callId: string;
+  name: string;
+  argumentsRaw: string;
+};
+
 export class OpenAIProvider implements Provider {
   readonly name = "openai";
   // Filled after each turn so the caller can record usage in Langfuse.
@@ -60,19 +71,35 @@ export class OpenAIProvider implements Provider {
   constructor(private readonly cfg: OpenAIConfig) {}
 
   async decide(req: ProviderRequest): Promise<ProviderDecision> {
+    // Turn 2 is stateless: it sends the full history (question + the
+    // function_call it triggered + that call's output) instead of
+    // previous_response_id, so this works on any OpenAI-compatible gateway
+    // (OpenRouter's Responses API beta rejects previous_response_id). Cost
+    // is equivalent either way since billing follows processed tokens, not
+    // which field carries the prior context.
     const body = req.toolResult
-      ? {
-          model: this.cfg.model,
-          previous_response_id: (req.state as { responseId: string; callId: string }).responseId,
-          input: [
-            {
-              type: "function_call_output",
-              call_id: (req.state as { responseId: string; callId: string }).callId,
-              output: JSON.stringify(req.toolResult),
-            },
-          ],
-          tools: [TOOL_DEFINITION],
-        }
+      ? (() => {
+          const state = req.state as OpenAIState;
+          return {
+            model: this.cfg.model,
+            instructions: SYSTEM_PROMPT,
+            input: [
+              { role: "user", content: req.question },
+              {
+                type: "function_call",
+                call_id: state.callId,
+                name: state.name,
+                arguments: state.argumentsRaw,
+              },
+              {
+                type: "function_call_output",
+                call_id: state.callId,
+                output: JSON.stringify(req.toolResult),
+              },
+            ],
+            tools: [TOOL_DEFINITION],
+          };
+        })()
       : {
           model: this.cfg.model,
           instructions: SYSTEM_PROMPT,
@@ -111,7 +138,7 @@ export class OpenAIProvider implements Provider {
           type: "tool_call",
           tool: "get_order_status",
           orderId: args.order_id,
-          state: { responseId: parsed.id, callId: item.call_id },
+          state: { callId: item.call_id, name: item.name, argumentsRaw: item.arguments },
         };
       }
     }

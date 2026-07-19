@@ -23,6 +23,27 @@ func TestMiddlewareInjectsValidScenario(t *testing.T) {
 	}
 }
 
+func TestValidIncludesBrokenPropagation(t *testing.T) {
+	if !scenario.Valid(scenario.BrokenPropagation) {
+		t.Fatalf("expected %q to be a valid scenario", scenario.BrokenPropagation)
+	}
+}
+
+func TestMiddlewareInjectsBrokenPropagation(t *testing.T) {
+	var got scenario.Scenario
+	h := scenario.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = scenario.FromContext(r.Context())
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
+	req.Header.Set("X-Demo-Scenario", "broken_propagation")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got != scenario.BrokenPropagation {
+		t.Fatalf("expected broken_propagation, got %q", got)
+	}
+}
+
 func TestMiddlewareIgnoresUnknownScenario(t *testing.T) {
 	var got scenario.Scenario
 	h := scenario.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

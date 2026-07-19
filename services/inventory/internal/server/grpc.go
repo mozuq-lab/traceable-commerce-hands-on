@@ -7,6 +7,8 @@ import (
 	"errors"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -23,6 +25,23 @@ type StockStore interface {
 
 // scenarioMetadataKey matches the API's X-Demo-Scenario header (M9).
 const scenarioMetadataKey = "x-demo-scenario"
+
+// knownScenarios mirrors services/api/internal/scenario.Valid()'s non-normal
+// values. inventory and api are separate Go modules (see their respective
+// go.mod: no shared dependency), so the set is duplicated here rather than
+// imported. "normal" is deliberately excluded — it matches the api's own
+// scenario.Middleware, which only tags app.scenario when the scenario isn't
+// Normal, and the api's gRPC client never forwards "normal" as metadata in
+// the first place (inventorygrpc.Client's outgoingContext short-circuits on
+// it, so it never reaches this server as metadata at all).
+var knownScenarios = map[string]bool{
+	"n_plus_one":            true,
+	"db_slow":               true,
+	"inventory_slow":        true,
+	"inventory_error":       true,
+	"graphql_partial_error": true,
+	"broken_propagation":    true,
+}
 
 // DemoConfig controls the failure-injection behavior this server honors.
 // Enabled must be false in production-like environments (M9 kill switch).
@@ -56,7 +75,21 @@ func (s *InventoryServer) applyScenario(ctx context.Context) error {
 	if len(values) == 0 {
 		return nil
 	}
-	switch values[0] {
+	scenario := values[0]
+	if !knownScenarios[scenario] {
+		// Not one of the scenarios the switchboard recognizes (typo, stray
+		// header, a caller other than the api) — no tag, no error, and no
+		// log line: fall straight through to normal behavior instead of
+		// turning arbitrary caller input into a searchable span attribute.
+		return nil
+	}
+	// Tag the current span so learners can find this RPC by app.scenario
+	// even when trace propagation itself is what's under test: for
+	// broken_propagation the API clears the outgoing span context, so the
+	// otelgrpc server span here starts a brand new trace with no link back
+	// to the order trace, and this tag is the only remaining search key.
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("app.scenario", scenario))
+	switch scenario {
 	case "inventory_slow":
 		select {
 		case <-time.After(s.demo.SlowDelay):

@@ -1,51 +1,106 @@
 # Traceable Commerce Lab
 
-A hands-on learning environment for REST, GraphQL, gRPC, OpenTelemetry, distributed tracing, APM, and LLM observability. See `docs/handson-plan.md` for the full plan and `AGENTS.md` for the working rules.
+REST・GraphQL・gRPC・OpenTelemetry・分散トレーシング・APM・LLMの可観測性をハンズオンで学ぶための学習環境。全体計画は `docs/handson-plan.md`、作業ルールは `AGENTS.md` を参照。
 
-## Prerequisites
+## 前提条件
 
-- Go 1.23+
+- Go 1.26+
 - Node.js 20+
-- Docker with Compose v2
+- Docker（Compose v2）
 
-## Getting started
+## はじめかた
 
 ```sh
-make bootstrap   # install Go and npm dependencies, create .env from .env.example
-make migrate-up  # apply Postgres schema migrations
-make seed        # load demo users, products, and orders
-make up-core     # start Postgres, OTel Collector, Jaeger, the API, and the web app
-make smoke       # verify health endpoints and Jaeger UI respond
-make down        # stop everything
+make bootstrap   # Goとnpmの依存関係をインストールし、.env.example から .env を作成する
+make migrate-up  # Postgresのスキーママイグレーションを適用する
+make seed        # デモ用のユーザー・商品・注文を投入する
+make up-core     # Postgres・OTel Collector・Jaeger・API・Webアプリを起動する
+make smoke       # ヘルスエンドポイントとJaeger UIの応答を確認する
+make down        # すべて停止する
 ```
 
-Other commands: `make generate`, `make fmt`, `make lint`, `make test`, `make test-integration`, `make test-e2e`. See `AGENTS.md` for the full expected command surface.
+その他のコマンド: `make generate`、`make fmt`、`make lint`、`make test`、`make test-integration`、`make test-e2e`。コマンド全体の一覧は `AGENTS.md` を参照。
 
-`make test-e2e` runs Playwright against the running stack — start it with `make up-core` (after `make migrate-up && make seed`) first.
+`make test-e2e` は起動中のスタックに対してPlaywrightを実行する。先に `make migrate-up && make seed` のうえ `make up-core` でスタックを起動しておくこと。
 
-## Repository layout
+## リポジトリ構成
 
 ```text
-apps/web/             Next.js learning UI
-services/api/         Go API (modular monolith)
-services/inventory/   Go inventory service (gRPC, joins up-core since M8)
-services/assistant/   TypeScript AI support assistant (fake provider; :8082)
-proto/                Protobuf contracts and generated gRPC code
-infra/                OpenTelemetry Collector config
-tests/e2e/            Playwright end-to-end tests
-docs/                  Plan, architecture decisions, lab guides
-scripts/               Smoke test and demo scripts
+apps/web/             Next.jsの学習用UI
+services/api/         Go API（モジュラーモノリス）
+services/inventory/   Goの在庫サービス（gRPC。M8以降 up-core に参加）
+services/worker/      Goの非同期worker（SQS consumer。up-async で参加。x2用Lambdaエントリポイント含む）
+services/assistant/   TypeScriptのAIサポートアシスタント（既定はfake provider。:8082）
+proto/                Protobufコントラクトと生成済みgRPCコード
+infra/                OTel Collector・Tempo・Grafana・Prometheusの設定。infra/aws/ はTerraform（M14・x2）
+tests/e2e/            PlaywrightのE2Eテスト
+docs/                 計画・アーキテクチャ決定・教材テキスト（docs/text/）・演習書（docs/labs/）
+scripts/              スモークテストとデモスクリプト
 ```
 
-## ダッシュボードの使い方
+## 画面の使い方
 
-`make up-core` のあと `http://localhost:3000/` を開くと、ユーザーダッシュボードの学習画面が表示される。
+`make up-core` のあと `http://localhost:3000/` を開くと、上部ナビゲーションから4つの学習画面を切り替えられる。
+
+### ダッシュボード（`/`）
 
 1. ユーザーを選んで「ダッシュボードを表示」を押す。
 2. 取得モード（REST / GraphQL）ごとに、HTTPリクエスト数・合計バイト数・所要時間・Trace ID が表示される。RESTは3リクエスト、GraphQLは名前付きoperation `UserDashboard` の1リクエストで同じ画面を取得する。
 3. 対応する演習は `docs/labs/` を参照（M2以降、マイルストーンごとに1本。最終課題は `m15-final-assignment.md`）。
 
 `X-Trace-ID` はM6まではデバッグ用のランダム値で、OpenTelemetry導入後に本物のTrace IDへ置き換わる。
+
+### 注文作成（`/order`）
+
+GraphQLの `createOrder` ミューテーションで注文を作成し、Trace IDと障害シナリオ（ダッシュボードと同じ6種、`broken_propagation` を含む）の注入結果を確認できる学習用画面。対応する演習は `docs/labs/m9-fault-injection.md`、教材は第03章（分散トレーシングの基礎）の伝播（propagation）節。
+
+### AIサポート（`/support`）
+
+assistantサービス（`POST /assistant/ask`）に質問し、tool calling の呼び出し回数・provider・token使用量・Trace IDを確認できる学習用画面。対応する演習は `docs/labs/m12-assistant-fake.md` と `docs/labs/m13-openai-langfuse.md`、教材は第08章（LLMの可観測性）。
+
+### Lab Guide（`/labs`）
+
+`docs/labs/` の全演習（M2〜M15、および追加演習x1・x2）を要約し、予測 → 実行 → 観察を入力できる画面。入力内容はブラウザのlocalStorageに保存され、本文の正は各 `docs/labs/*.md` にある。
+
+## デモスクリプト
+
+講義・自習でこのコースのヘッドライン観測（REST vs GraphQL、N+1、障害注入、LLMサポート、非同期トレース）をブラウザなしで1コマンド再現するためのスクリプト群。`scripts/smoke.sh` と同じ流儀（health-check-with-hintパターン、依存ライブラリなしのcurl+grep/sed）で書かれている。01〜04の前提は `make up-core` と `make seed`（04のみアシスタント未起動ならスキップする）。05だけは非同期の追加演習（x1）用で、ElasticMQとworkerサービスも起動する `make up-async` が前提になる。
+
+| スクリプト | 内容 |
+| --- | --- |
+| `scripts/demo/01-rest-vs-graphql.sh` | 同じダッシュボードをREST（3リクエスト）とGraphQL（1リクエスト）で取得し、リクエスト数・バイト数・DBクエリ数・Trace IDを比較する |
+| `scripts/demo/02-n-plus-one.sh` | 同じGraphQLクエリを通常時と `X-Demo-Scenario: n_plus_one` 時で実行し、DBクエリ数の差分を見せる |
+| `scripts/demo/03-fault-injection.sh` | 全7種の障害シナリオ（normal + 6種）を順に発火し、HTTP結果・Trace ID・Jaegerでの見どころを一覧表示する |
+| `scripts/demo/04-llm-support.sh` | AIサポートアシスタントに実在の注文について質問し、回答・tool_calls・provider・Trace IDを表示する |
+| `scripts/demo/05-async-trace.sh` | 注文を作成し、SQS互換キュー（ElasticMQ）越しのworkerまで同じTrace IDが繋がることをキューの深さとJaegerリンクで確認する（`docs/labs/x1-async-sqs.md`） |
+
+```sh
+make up-core && make seed
+./scripts/demo/01-rest-vs-graphql.sh
+./scripts/demo/02-n-plus-one.sh
+./scripts/demo/03-fault-injection.sh
+./scripts/demo/04-llm-support.sh
+
+# 05は make up-async（up-core + ElasticMQ + worker）と ORDER_EVENTS_MODE=sqs が前提
+./scripts/demo/05-async-trace.sh
+```
+
+## 教材テキスト（講義パート）
+
+演習（`docs/labs/`）に入る前に読む前提知識の教科書パートとして、[`docs/text/README.md`](docs/text/README.md)（目次）を用意している。GraphQL・gRPC・OpenTelemetry・APM・LLM運用時の可観測性を初めて学ぶ読者を対象とする。推奨の読み方は、各章を読んでから対応する演習に進む順である。
+
+## AWSデプロイ（M14・任意）
+
+`infra/aws/` にECS Fargate + ADOT + RDS のTerraformがある。**Terraformはローカルにインストール不要** — `make tf-*` がすべて `hashicorp/terraform` コンテナ内で実行する。
+
+```sh
+make docker-build   # 3サービスのコンテナイメージをビルド
+make tf-init        # コンテナ内で terraform init
+make tf-validate    # 認証情報なしで検証できる
+# 以降（make tf-plan / tf-apply）はAWS認証情報と課金が必要。docs/labs/m14-aws.md 参照。
+```
+
+フェーズB（実デプロイ→X-Ray/CloudWatch観測→`make tf-destroy`）は検証済みだが、AWSアカウント・認証情報・課金の了承が必要なため受講者にとっては**任意**である。手順は `docs/labs/m14-aws.md`、SQS + Lambda のサーバーレス追加演習は `docs/labs/x2-aws-serverless.md` を参照。
 
 ## 意図的なN+1実装について
 

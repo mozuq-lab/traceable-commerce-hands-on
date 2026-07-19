@@ -45,3 +45,21 @@ export type DashboardResult = {
   data: DashboardData;
   meta: DashboardMeta;
 };
+
+// Full catalog entry (Create Order screen's product picker). Unlike
+// DashboardOrderItem's product, price/stock are never null here — the list
+// only ever contains products that exist in the catalog.
+export type Product = {
+  id: string;
+  name: string;
+  priceCents: number;
+  stock: number;
+};
+
+// GET /rest/demo/config: non-secret runtime flags the UI displays so a
+// learner can see which backend mode served their request.
+export type DemoConfig = {
+  inventoryMode: string;
+  dataloaderEnabled: boolean;
+  appEnv: string;
+};

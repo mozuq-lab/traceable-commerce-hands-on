@@ -1,5 +1,7 @@
 # M5 — DataLoaderでN+1を改善する（穴埋め課題G1）
 
+> 関連テキスト: [第02章 N+1とDataLoader](../text/02-n-plus-one.md)
+
 ## 1. 目的
 
 M4で実測したN+1を、リクエストスコープのDataLoaderで改善し、DBクエリ数の変化を確認する。さらに、DataLoaderの核心であるbatch関数（重複排除・一括取得・順序復元・missing key処理）を自分の手で実装する（Learner Gap G1）。
@@ -39,6 +41,8 @@ M4で実測したN+1を、リクエストスコープのDataLoaderで改善し�
 - 在庫（`Product.stock`）のクエリは明細数ぶん残る。DataLoaderは「まとめ方を実装したものだけ」を改善する。
 - `make lab-reset-g1` 直後は `TestBatchProducts_*` の4テストが失敗し、実装が仕様を満たすと全テストがgreenになる。
 - リクエストをまたいでキャッシュは共有されない（`TestLoadersDoNotShareCacheAcrossRequests`）。
+
+> 補足: 上記のクエリ数は、在庫（stock）の解決もこのサービスのPostgresクエリとして数えられる構成（`INVENTORY_MODE=local`）が前提である。既定の `INVENTORY_MODE=grpc`（後の章で学ぶ切替設定）では、stock分は別サービスへの呼び出しになり `X-DB-Query-Count` に現れない。式どおりに数えたい場合は、`.env` で `INVENTORY_MODE=local` に変更して `make down && make up-core` で再起動する（詳細は[第02章 §3](../text/02-n-plus-one.md)）。
 
 ## 6. なぜそうなるのか
 

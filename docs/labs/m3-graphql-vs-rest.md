@@ -1,5 +1,7 @@
 # M3 — 同じダッシュボードをGraphQL一回で取得する
 
+> 関連テキスト: [第01章 RESTとGraphQL](../text/01-rest-and-graphql.md)
+
 ## 1. 目的
 
 M2でRESTを使って表示したユーザーダッシュボードを、GraphQLの `UserDashboard` という**名前付きoperation一回**で取得し、リクエスト数・転送量・レスポンス形状がどう変わるかを実測する。あわせて、GraphQLが「スキーマで公開したフィールドしか返さない」仕組みであることを確認する。

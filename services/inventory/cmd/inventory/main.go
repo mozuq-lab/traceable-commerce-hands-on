@@ -46,11 +46,28 @@ func run(logger *slog.Logger) error {
 	if version == "" {
 		version = "dev"
 	}
+	// TRACE_SAMPLER_RATIO: unset/empty keeps AlwaysOn (learning default);
+	// a value in [0, 1] switches to ParentBased+Ratio for production-like
+	// setups (telemetry-contract rule 9).
+	var samplerRatio *float64
+	if raw := os.Getenv("TRACE_SAMPLER_RATIO"); raw != "" {
+		ratio, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return fmt.Errorf("invalid TRACE_SAMPLER_RATIO %q: %w", raw, err)
+		}
+		// Positive-form check so NaN (which fails every comparison) is
+		// rejected too.
+		if !(ratio >= 0 && ratio <= 1) {
+			return fmt.Errorf("invalid TRACE_SAMPLER_RATIO %q: must be between 0 and 1", raw)
+		}
+		samplerRatio = &ratio
+	}
 	shutdownTelemetry, err := observability.Setup(ctx, observability.Config{
 		ServiceName:    "commerce-inventory",
 		ServiceVersion: version,
 		Environment:    appEnv,
 		OTLPEndpoint:   os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		SamplerRatio:   samplerRatio,
 	}, logger)
 	if err != nil {
 		logger.Warn("telemetry disabled", "error", err)

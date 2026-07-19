@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -159,6 +162,116 @@ func TestDemoScenario_InventorySlowHonorsDeadline(t *testing.T) {
 	}
 	if time.Since(start) > 400*time.Millisecond {
 		t.Fatal("the injected delay ignored the caller's deadline")
+	}
+}
+
+// TestDemoScenario_BrokenPropagationDoesNotAffectInventoryBehavior confirms
+// the inventory server degrades gracefully on a scenario value it does not
+// recognize: broken_propagation is implemented entirely on the API side
+// (severing the outgoing span context), so the inventory server just sees an
+// unmatched string and must fall through to normal behavior.
+func TestDemoScenario_BrokenPropagationDoesNotAffectInventoryBehavior(t *testing.T) {
+	srv := server.New(&fakeStore{stocks: map[string]stock.Stock{
+		"p1": {ProductID: "p1", AvailableQuantity: 1},
+	}}, server.DemoConfig{Enabled: true, SlowDelay: time.Millisecond})
+
+	resp, err := srv.GetStock(demoContext("broken_propagation"), &inventoryv1.GetStockRequest{ProductId: "p1"})
+	if err != nil || resp.GetAvailableQuantity() != 1 {
+		t.Fatalf("expected unknown scenario to be a no-op, got resp=%v err=%v", resp, err)
+	}
+}
+
+// attrValue mirrors the helper in services/api/internal/tracing/order_create_test.go.
+func attrValue(span sdktrace.ReadOnlySpan, key attribute.Key) (attribute.Value, bool) {
+	for _, kv := range span.Attributes() {
+		if kv.Key == key {
+			return kv.Value, true
+		}
+	}
+	return attribute.Value{}, false
+}
+
+// TestDemoScenario_TagsSpanWithAppScenario proves the inventory-side span
+// still carries app.scenario when a demo scenario is forwarded. This is the
+// only way learners can find the orphaned inventory subtree once
+// broken_propagation has severed it into its own trace: the RPC's own span
+// starts a fresh trace with no link back to the order trace, so app.scenario
+// is the sole search key that leads back to it.
+func TestDemoScenario_TagsSpanWithAppScenario(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := tp.Tracer("test").Start(demoContext("broken_propagation"), "grpc.server.span")
+
+	srv := server.New(&fakeStore{stocks: map[string]stock.Stock{
+		"p1": {ProductID: "p1", AvailableQuantity: 1},
+	}}, server.DemoConfig{Enabled: true, SlowDelay: time.Millisecond})
+
+	if _, err := srv.GetStock(ctx, &inventoryv1.GetStockRequest{ProductId: "p1"}); err != nil {
+		t.Fatalf("GetStock: %v", err)
+	}
+	span.End()
+
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 recorded span, got %d", len(spans))
+	}
+	got, ok := attrValue(spans[0], attribute.Key("app.scenario"))
+	if !ok || got.AsString() != "broken_propagation" {
+		t.Fatalf("expected app.scenario=broken_propagation, got %v ok=%v", got, ok)
+	}
+}
+
+// TestDemoScenario_UnknownValueDoesNotTagSpan confirms a value that is not
+// one of the api's recognized demo scenarios (typo, stray header, a caller
+// other than the api) is not tagged onto the span: the tag is a search key
+// for scenarios the switchboard actually understands, not an echo of
+// whatever string a caller happens to send.
+func TestDemoScenario_UnknownValueDoesNotTagSpan(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := tp.Tracer("test").Start(demoContext("bogus_scenario"), "grpc.server.span")
+
+	srv := server.New(&fakeStore{stocks: map[string]stock.Stock{
+		"p1": {ProductID: "p1", AvailableQuantity: 1},
+	}}, server.DemoConfig{Enabled: true, SlowDelay: time.Millisecond})
+
+	if _, err := srv.GetStock(ctx, &inventoryv1.GetStockRequest{ProductId: "p1"}); err != nil {
+		t.Fatalf("GetStock: %v", err)
+	}
+	span.End()
+
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 recorded span, got %d", len(spans))
+	}
+	if _, ok := attrValue(spans[0], attribute.Key("app.scenario")); ok {
+		t.Fatalf("expected no app.scenario tag for an unrecognized scenario value")
+	}
+}
+
+// TestDemoScenario_DisabledDoesNotTagSpan confirms the kill switch
+// (DemoConfig.Enabled=false, i.e. APP_ENV=production) also suppresses the
+// app.scenario span tag, not just the failure injection itself.
+func TestDemoScenario_DisabledDoesNotTagSpan(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := tp.Tracer("test").Start(demoContext("broken_propagation"), "grpc.server.span")
+
+	srv := server.New(&fakeStore{stocks: map[string]stock.Stock{
+		"p1": {ProductID: "p1", AvailableQuantity: 1},
+	}}, server.DemoConfig{Enabled: false})
+
+	if _, err := srv.GetStock(ctx, &inventoryv1.GetStockRequest{ProductId: "p1"}); err != nil {
+		t.Fatalf("GetStock: %v", err)
+	}
+	span.End()
+
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 recorded span, got %d", len(spans))
+	}
+	if _, ok := attrValue(spans[0], attribute.Key("app.scenario")); ok {
+		t.Fatalf("expected no app.scenario tag when demo scenarios are disabled")
 	}
 }
 

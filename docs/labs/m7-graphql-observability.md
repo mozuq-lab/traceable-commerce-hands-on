@@ -1,5 +1,7 @@
 # M7 — GraphQL固有の観測: /graphqlだけでは何も分からない
 
+> 関連テキスト: [第04章 GraphQL固有の観測](../text/04-graphql-observability.md)
+
 ## 1. 目的
 
 GraphQLはURLが `/graphql` の1つしかないため、HTTPレベルの監視ではワークロードを区別できないこと、そして**HTTP 200でも失敗しているリクエスト**があることを、operation単位のspanとエラー記録で観測できるようにする。

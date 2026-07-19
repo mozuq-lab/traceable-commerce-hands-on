@@ -31,10 +31,16 @@ export default function Home() {
           setUserId((current) => current || (list[0]?.id ?? ""));
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
+          // AbortSignal.timeout aborts with a DOMException named
+          // "TimeoutError" — that means a request was sent but nothing came
+          // back in time, which is a different situation from the service
+          // never having started, so it gets its own message.
           setError(
-            "ユーザー一覧を取得できませんでした。`make up-core` と `make seed` を実行済みか確認してください。",
+            err instanceof Error && err.name === "TimeoutError"
+              ? "ユーザー一覧の取得がタイムアウトしました（10秒）。api サービスの応答が遅くなっている可能性があります。"
+              : "ユーザー一覧を取得できませんでした。`make up-core` と `make seed` を実行済みか確認してください。",
           );
         }
       });
@@ -110,6 +116,7 @@ export default function Home() {
           <option value="inventory_slow">inventory_slow（在庫gRPCを遅くする）</option>
           <option value="inventory_error">inventory_error（在庫gRPCを失敗させる）</option>
           <option value="graphql_partial_error">graphql_partial_error（一部フィールドを失敗させる）</option>
+          <option value="broken_propagation">broken_propagation（在庫gRPCのトレース伝播を切断）</option>
         </select>
       </fieldset>
 

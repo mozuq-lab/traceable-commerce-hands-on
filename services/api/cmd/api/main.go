@@ -13,6 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc"
@@ -21,6 +25,8 @@ import (
 	"traceable-commerce/services/api/graph"
 	"traceable-commerce/services/api/graph/loader"
 	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/eventslog"
+	"traceable-commerce/services/api/internal/eventsqs"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/inventorygrpc"
 	"traceable-commerce/services/api/internal/observability"
@@ -57,11 +63,28 @@ func run(logger *slog.Logger) error {
 	if version == "" {
 		version = "dev"
 	}
+	// TRACE_SAMPLER_RATIO: unset/empty keeps AlwaysOn (learning default);
+	// a value in [0, 1] switches to ParentBased+Ratio for production-like
+	// setups (telemetry-contract rule 9).
+	var samplerRatio *float64
+	if raw := os.Getenv("TRACE_SAMPLER_RATIO"); raw != "" {
+		ratio, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return fmt.Errorf("invalid TRACE_SAMPLER_RATIO %q: %w", raw, err)
+		}
+		// Positive-form check so NaN (which fails every comparison) is
+		// rejected too.
+		if !(ratio >= 0 && ratio <= 1) {
+			return fmt.Errorf("invalid TRACE_SAMPLER_RATIO %q: must be between 0 and 1", raw)
+		}
+		samplerRatio = &ratio
+	}
 	shutdownTelemetry, err := observability.Setup(ctx, observability.Config{
 		ServiceName:    "commerce-api",
 		ServiceVersion: version,
 		Environment:    appEnv,
 		OTLPEndpoint:   os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		SamplerRatio:   samplerRatio,
 	}, logger)
 	if err != nil {
 		// Telemetry must never take the business down (AGENTS.md).
@@ -104,9 +127,15 @@ func run(logger *slog.Logger) error {
 	// INVENTORY_MODE swaps the Inventory implementation behind the same
 	// domain interface: in-process module (local) or the gRPC service
 	// (grpc). Order logic and the GraphQL schema are untouched either way.
+	// The normalized value is also exposed read-only via GET
+	// /rest/demo/config (rest.DemoConfig) so the learning UI can display it.
+	inventoryMode := os.Getenv("INVENTORY_MODE")
+	if inventoryMode == "" {
+		inventoryMode = "local"
+	}
 	var inventoryClient inventory.Inventory
-	switch mode := os.Getenv("INVENTORY_MODE"); mode {
-	case "", "local":
+	switch inventoryMode {
+	case "local":
 		inventoryClient = inventory.NewLocalInventoryClient(postgres.NewInventoryRepository(pool))
 		logger.Info("inventory mode", "mode", "local")
 	case "grpc":
@@ -141,19 +170,89 @@ func run(logger *slog.Logger) error {
 		inventoryClient = inventorygrpc.New(conn, timeout)
 		logger.Info("inventory mode", "mode", "grpc", "addr", addr, "timeout", timeout.String())
 	default:
-		return fmt.Errorf("invalid INVENTORY_MODE %q (want local or grpc)", mode)
+		return fmt.Errorf("invalid INVENTORY_MODE %q (want local or grpc)", inventoryMode)
 	}
-	// The tracing decorator adds the order.create business span (G2) around
-	// the domain service, which stays OpenTelemetry-free.
-	orderService := tracing.NewOrderService(order.NewService(
+	rawOrderService := order.NewService(
 		postgres.NewOrderRepository(pool),
 		productRepo,
 		inventoryClient,
-	))
+	)
+
+	// ORDER_EVENTS_MODE opts order creation into publishing an OrderCreated
+	// event: off (default) keeps the core stack exactly as before; sqs wires
+	// an SQS-compatible publisher (ElasticMQ locally, via ORDER_EVENTS_SQS_
+	// ENDPOINT). A publish failure never fails order creation — the eventslog
+	// decorator turns it into a warning log instead (x1 lab, Phase D).
+	orderEventsMode := os.Getenv("ORDER_EVENTS_MODE")
+	if orderEventsMode == "" {
+		orderEventsMode = "off"
+	}
+	switch orderEventsMode {
+	case "off":
+		logger.Info("order events mode", "mode", "off")
+	case "sqs":
+		queueName := os.Getenv("ORDER_EVENTS_QUEUE")
+		if queueName == "" {
+			queueName = "order-created"
+		}
+		// ORDER_EVENTS_SQS_ENDPOINT selects between two client constructions:
+		//
+		//   set   → a local SQS-compatible emulator (ElasticMQ in the x1 lab;
+		//           .env.example points it at http://localhost:9324). The
+		//           emulator ignores AWS credentials entirely, but the SDK
+		//           still requires a non-empty static provider and a region
+		//           to build a client — dummy values matching the local
+		//           endpoint override.
+		//   unset → real AWS (the x2 exercise's ECS deployment, whose
+		//           Terraform api task definition deliberately leaves it
+		//           unset). The SDK's default chain resolves everything:
+		//           credentials from the ECS task role via the container
+		//           credential provider, the region from AWS_REGION (which
+		//           ECS injects into every task), and from that region the
+		//           real SQS endpoint. Dummy credentials or an endpoint
+		//           override here would break task-role auth, so this path
+		//           adds no options at all.
+		//
+		// On either path a publish failure never fails order creation — the
+		// eventslog decorator downgrades it to a warning (x1 lab, Phase D).
+		endpoint := os.Getenv("ORDER_EVENTS_SQS_ENDPOINT")
+		endpointLabel := endpoint
+		var sqsClient *sqs.Client
+		if endpoint != "" {
+			awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
+				awsconfig.WithRegion("us-east-1"),
+				awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("dummy", "dummy", "")),
+			)
+			if err != nil {
+				return fmt.Errorf("load AWS config for order events: %w", err)
+			}
+			sqsClient = sqs.NewFromConfig(awsCfg, func(o *sqs.Options) {
+				o.BaseEndpoint = aws.String(endpoint)
+			})
+		} else {
+			endpointLabel = "aws-default"
+			awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
+			if err != nil {
+				return fmt.Errorf("load AWS config for order events: %w", err)
+			}
+			sqsClient = sqs.NewFromConfig(awsCfg)
+		}
+		publisher, err := eventsqs.New(ctx, sqsClient, queueName, eventsqs.DefaultTimeout)
+		if err != nil {
+			return fmt.Errorf("create order events publisher: %w", err)
+		}
+		rawOrderService.WithEventPublisher(eventslog.New(publisher, logger))
+		logger.Info("order events mode", "mode", "sqs", "endpoint", endpointLabel, "queue", queueName)
+	default:
+		return fmt.Errorf("invalid ORDER_EVENTS_MODE %q (want off or sqs)", orderEventsMode)
+	}
+
+	// The tracing decorator adds the order.create business span (G2) around
+	// the domain service, which stays OpenTelemetry-free.
+	orderService := tracing.NewOrderService(rawOrderService)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
-	rest.New(userService, orderService, catalogService, inventoryClient, logger).Register(mux)
 
 	resolver := &graph.Resolver{
 		Users:     userService,
@@ -190,12 +289,20 @@ func run(logger *slog.Logger) error {
 	}
 
 	// DATALOADER_ENABLED batches OrderItem.product loads per request (M5).
-	// Off = the intentional naive N+1 path from M4.
+	// Off = the intentional naive N+1 path from M4. Also exposed read-only
+	// via GET /rest/demo/config (rest.DemoConfig).
+	dataloaderEnabled := os.Getenv("DATALOADER_ENABLED") == "true" && finalFault != "n_plus_one_regression"
 	graphqlHandler := gqlServer
-	if os.Getenv("DATALOADER_ENABLED") == "true" && finalFault != "n_plus_one_regression" {
+	if dataloaderEnabled {
 		graphqlHandler = loader.Middleware(catalogService, gqlServer)
 	}
 	mux.Handle("POST /graphql", graphqlHandler)
+
+	rest.New(userService, orderService, catalogService, inventoryClient, logger, rest.DemoConfig{
+		InventoryMode:     inventoryMode,
+		DataloaderEnabled: dataloaderEnabled,
+		AppEnv:            appEnv,
+	}).Register(mux)
 	if playgroundEnabled {
 		mux.Handle("GET /graphql", graphqltransport.PlaygroundHandler())
 	}

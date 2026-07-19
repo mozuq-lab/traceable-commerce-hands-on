@@ -1,5 +1,7 @@
 # M8 — InventoryをgRPCサービスへ抽出する
 
+> 関連テキスト: [第05章 サービス境界とgRPC](../text/05-grpc-boundaries.md)
+
 ## 1. 目的
 
 モジュラーモノリスの内部呼び出しを、同じインターフェースのままgRPCサービス間通信へ差し替え、(1) 呼び出し側のコード（GraphQLスキーマ・Order logic・Web）が変わらないこと、(2) Trace IDがサービスをまたいで伝播すること、(3) deadlineの働きを観測する。

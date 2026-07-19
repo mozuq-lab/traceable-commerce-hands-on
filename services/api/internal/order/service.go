@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/events"
 	"traceable-commerce/services/api/internal/inventory"
 )
 
@@ -30,10 +31,23 @@ type Service struct {
 	orders    Repository
 	products  catalog.Repository
 	inventory inventory.Inventory
+	// events is an optional, nil-safe dependency (same pattern as
+	// postgres.ProductRepository.WithDemoDelay): the zero value (nil)
+	// leaves order creation entirely unaffected, which is how
+	// ORDER_EVENTS_MODE=off — the default — keeps the core stack untouched.
+	events events.Publisher
 }
 
 func NewService(orders Repository, products catalog.Repository, inv inventory.Inventory) *Service {
 	return &Service{orders: orders, products: products, inventory: inv}
+}
+
+// WithEventPublisher opts the service into publishing an OrderCreated event
+// after every successful create. A nil publisher (never calling this
+// method) is the default and leaves CreateOrder's behavior unchanged.
+func (s *Service) WithEventPublisher(pub events.Publisher) *Service {
+	s.events = pub
+	return s
 }
 
 const (
@@ -109,5 +123,28 @@ func (s *Service) CreateOrder(ctx context.Context, in CreateInput) (Order, error
 		return Order{}, fmt.Errorf("order: create order: %w", err)
 	}
 
+	s.publishOrderCreated(ctx, created)
+
 	return created, nil
+}
+
+// publishOrderCreated is best-effort: a queue outage or misconfiguration
+// must never fail an order that was already persisted (Global Constraints:
+// "publish failure must never fail order creation"). A nil s.events (the
+// ORDER_EVENTS_MODE=off default) skips the call entirely rather than
+// calling into a nil interface.
+func (s *Service) publishOrderCreated(ctx context.Context, o Order) {
+	if s.events == nil {
+		return
+	}
+	// Discarding the error is safe: the eventslog decorator wired around
+	// the publisher in cmd/api owns the logging policy (warning with
+	// order_id and trace correlation), so nothing is silently lost — and
+	// the domain stays free of logging concerns, mirroring how
+	// internal/tracing keeps it free of span concerns.
+	_ = s.events.PublishOrderCreated(ctx, events.OrderCreated{
+		OrderID:   o.ID,
+		UserID:    o.UserID,
+		CreatedAt: o.CreatedAt,
+	})
 }

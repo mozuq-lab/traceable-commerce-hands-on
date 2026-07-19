@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"traceable-commerce/services/api/internal/catalog"
+	"traceable-commerce/services/api/internal/events"
 	"traceable-commerce/services/api/internal/inventory"
 	"traceable-commerce/services/api/internal/order"
 )
@@ -88,6 +89,21 @@ func (f *fakeInventory) Release(ctx context.Context, items []inventory.Reservati
 
 func newTestService(catalogRepo *fakeCatalogRepo, inv *fakeInventory, orders *fakeOrderRepo) *order.Service {
 	return order.NewService(orders, catalogRepo, inv)
+}
+
+// fakeEventPublisher stands in for the SQS adapter (internal/eventsqs) so
+// order.Service's graceful-degradation contract can be tested without a
+// queue: publish failure must never fail order creation.
+type fakeEventPublisher struct {
+	err      error
+	called   bool
+	gotEvent events.OrderCreated
+}
+
+func (f *fakeEventPublisher) PublishOrderCreated(ctx context.Context, ev events.OrderCreated) error {
+	f.called = true
+	f.gotEvent = ev
+	return f.err
 }
 
 func TestCreateOrder_Success(t *testing.T) {
@@ -219,5 +235,86 @@ func TestCreateOrder_EmptyItems(t *testing.T) {
 	_, err := svc.CreateOrder(context.Background(), order.CreateInput{UserID: "u1"})
 	if !errors.Is(err, order.ErrEmptyOrder) {
 		t.Fatalf("expected ErrEmptyOrder, got %v", err)
+	}
+}
+
+// TestCreateOrder_NoPublisherConfigured_NoPublishAttempted is the nil-safety
+// half of the graceful-degradation contract: ORDER_EVENTS_MODE=off (the
+// default) never wires WithEventPublisher, so the events.Publisher field
+// stays nil and CreateOrder must neither call it nor panic on it.
+func TestCreateOrder_NoPublisherConfigured_NoPublishAttempted(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{}
+	svc := newTestService(catalogRepo, inv, orders) // no WithEventPublisher call
+
+	got, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if got.ID == "" {
+		t.Fatal("expected the created order to be returned")
+	}
+}
+
+// TestCreateOrder_PublishesOrderCreatedEventOnSuccess proves the event
+// carries the created order's identity — the D1 message contract D2/D4
+// build on.
+func TestCreateOrder_PublishesOrderCreatedEventOnSuccess(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{}
+	pub := &fakeEventPublisher{}
+	svc := newTestService(catalogRepo, inv, orders).WithEventPublisher(pub)
+
+	got, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if !pub.called {
+		t.Fatal("expected PublishOrderCreated to be called after a successful create")
+	}
+	if pub.gotEvent.OrderID != got.ID {
+		t.Fatalf("expected event OrderID %q, got %q", got.ID, pub.gotEvent.OrderID)
+	}
+	if pub.gotEvent.UserID != "u1" {
+		t.Fatalf("expected event UserID u1, got %q", pub.gotEvent.UserID)
+	}
+}
+
+// TestCreateOrder_PublishFailureDoesNotFailOrderCreation is the graceful-
+// degradation contract from AGENTS.md / the plan's Global Constraints: a
+// queue outage must never turn into a failed order.
+func TestCreateOrder_PublishFailureDoesNotFailOrderCreation(t *testing.T) {
+	catalogRepo := &fakeCatalogRepo{products: map[string]catalog.Product{
+		"p1": {ID: "p1", Name: "Widget", PriceCents: 1000},
+	}}
+	inv := &fakeInventory{}
+	orders := &fakeOrderRepo{}
+	pub := &fakeEventPublisher{err: errors.New("sqs: connection refused")}
+	svc := newTestService(catalogRepo, inv, orders).WithEventPublisher(pub)
+
+	got, err := svc.CreateOrder(context.Background(), order.CreateInput{
+		UserID: "u1",
+		Items:  []order.CreateItem{{ProductID: "p1", Quantity: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder must succeed even when publishing fails: %v", err)
+	}
+	if got.ID == "" {
+		t.Fatal("expected the created order to be returned")
+	}
+	if !pub.called {
+		t.Fatal("expected PublishOrderCreated to have been attempted")
 	}
 }

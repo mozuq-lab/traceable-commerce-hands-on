@@ -1,5 +1,7 @@
 # M6 — OpenTelemetryとJaegerでトレースを読む（穴埋め課題G2）
 
+> 関連テキスト: [第03章 分散トレーシングの基礎](../text/03-tracing-basics.md)
+
 ## 1. 目的
 
 1回の操作が同じTrace IDを持つ複数のspanとしてつながること（親子関係・コンテキスト伝播）をJaegerで確認する。さらに、`order.create` 業務スパンの手動計装を自分の手で実装する（Learner Gap G2）。
@@ -55,5 +57,6 @@ OpenTelemetryは「spanの生成と伝播（SDK）」と「保存と可視化（
 - ブラウザの開発者ツールでAPIレスポンスの `X-Trace-ID` と、Jaegerで開いたトレースのIDが一致することを確かめる。
 - `repository.order.create` と `order.create` の違い（層の違い）を説明してみる。
 - REST モードでダッシュボードを表示すると、なぜ3つの**別々の**トレースになるのか説明してみる。
+- `.env` に `TRACE_SAMPLER_RATIO=0.2` を追記して `make down && make up-core` で再起動し、GraphQLモードでダッシュボードを10回ほど読み込む。Jaegerで検索できるトレース件数は間引かれて減るが、`curl -s http://localhost:8889/metrics | grep graphql_operation_count_total` で見えるカウンタは10回分そのまま増えていることを確認する。なぜなら、メトリクスの計測（`sdkmetric.NewMeterProvider`）にはサンプラーという概念がなく、トレースのサンプラーとは完全に独立した経路で常に全量集計されるため — 「間引かれるのはトレースだけ」という事実がここで体感できる。確認したら `.env` を空に戻す（`TRACE_SAMPLER_RATIO=`、既定のAlwaysOnへ）。
 
 詰まった場合は `git checkout checkpoint/m6` でこのマイルストーン完了時点へ戻れる。G2で詰まった場合は `git checkout -- services/api/internal/tracing/order_create.go` で模範実装に戻せる。

@@ -1,5 +1,7 @@
 # M13 — OpenAIとLangfuse: 汎用トレースとLLM固有観測の違い（穴埋め課題G3）
 
+> 関連テキスト: [第08章 LLMの可観測性](../text/08-llm-observability.md)
+
 ## 1. 目的
 
 同じ `support.answer` リクエストを、Jaeger（システム全体のトレース）とLangfuse（LLM固有: model・トークン・コスト・prompt version・品質スコア）の両方から観測し、両者の役割の違いを理解する。あわせて、LLM入出力のマスキング関数を自分で実装する（Learner Gap G3）。
@@ -25,6 +27,8 @@
 5. `git checkout -- services/assistant/src/masking.ts` で模範実装に戻し、自分の実装と比較する。
 
 ### 後半（OpenAI + Langfuseキーが必要）
+
+OpenAI互換ゲートウェイ（OpenRouter等）でも `OPENAI_BASE_URL` の差し替えだけで動く。プロバイダーがステートレス設計（2巡目も全履歴を送る）だからであり、ただしゲートウェイ側がResponses APIに対応していることが前提である。
 
 6. `.env` に `LLM_PROVIDER=openai`・`OPENAI_API_KEY`・`LANGFUSE_PUBLIC_KEY`・`LANGFUSE_SECRET_KEY` を設定し（`TRACE_CONTENT=false` のまま）、`make down && make up-core` で再起動する。
 7. 実在する注文IDで質問し、(a) Jaegerで `support.answer` トレース、(b) Langfuseで同じIDのトレース（OTelのTrace IDがLangfuseのtrace idになっている）を開く。

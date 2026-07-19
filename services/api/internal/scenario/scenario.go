@@ -21,6 +21,11 @@ const (
 	InventorySlow       Scenario = "inventory_slow"
 	InventoryError      Scenario = "inventory_error"
 	GraphQLPartialError Scenario = "graphql_partial_error"
+	// BrokenPropagation severs W3C trace propagation on the api→inventory
+	// gRPC call (inventorygrpc.Client clears the outgoing span context) so
+	// the inventory subtree shows up as a separate, orphaned trace — the
+	// "trace 千切れ" symptom shape taught in ch03/ch09.
+	BrokenPropagation Scenario = "broken_propagation"
 )
 
 // Header carries the scenario end to end: browser → API (HTTP header) and
@@ -29,7 +34,7 @@ const Header = "x-demo-scenario"
 
 func Valid(s Scenario) bool {
 	switch s {
-	case Normal, NPlusOne, DBSlow, InventorySlow, InventoryError, GraphQLPartialError:
+	case Normal, NPlusOne, DBSlow, InventorySlow, InventoryError, GraphQLPartialError, BrokenPropagation:
 		return true
 	}
 	return false

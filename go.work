@@ -4,4 +4,5 @@ use (
 	./proto
 	./services/api
 	./services/inventory
+	./services/worker
 )

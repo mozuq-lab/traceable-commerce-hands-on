@@ -2,6 +2,7 @@
 /services/*/bin/
 /services/api/api
 /services/inventory/inventory
+/services/worker/worker
 .run/
 
 # Node
@@ -14,3 +15,13 @@ apps/web/.env*.local
 
 # OS
 .DS_Store
+
+# Terraform (state stays local to the learner; the lock file is committed)
+infra/aws/.terraform/
+infra/aws/*.tfstate
+infra/aws/*.tfstate.*
+infra/aws/*.tfvars
+
+# make lambda-build output (the x2 exercise's deployable artifact; rebuild
+# with `make lambda-build`, never commit the zip)
+infra/aws/dist/

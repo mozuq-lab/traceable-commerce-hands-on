@@ -34,10 +34,22 @@ type OrderService interface {
 
 type CatalogService interface {
 	ListByIDs(ctx context.Context, ids []string) ([]catalog.Product, error)
+	ListAll(ctx context.Context) ([]catalog.Product, error)
 }
 
 type StockReader interface {
 	GetStock(ctx context.Context, productID string) (inventory.Stock, error)
+}
+
+// DemoConfig carries non-secret runtime flags the learning UI displays via
+// GET /rest/demo/config. main.go already reads the underlying env vars
+// (INVENTORY_MODE, DATALOADER_ENABLED, APP_ENV) to wire the rest of the
+// service, so those same values are injected here — the handler never reads
+// the environment itself.
+type DemoConfig struct {
+	InventoryMode     string
+	DataloaderEnabled bool
+	AppEnv            string
 }
 
 type Handler struct {
@@ -46,10 +58,11 @@ type Handler struct {
 	catalog CatalogService
 	stock   StockReader
 	logger  *slog.Logger
+	demo    DemoConfig
 }
 
-func New(users UserService, orders OrderService, catalog CatalogService, stock StockReader, logger *slog.Logger) *Handler {
-	return &Handler{users: users, orders: orders, catalog: catalog, stock: stock, logger: logger}
+func New(users UserService, orders OrderService, catalog CatalogService, stock StockReader, logger *slog.Logger, demo DemoConfig) *Handler {
+	return &Handler{users: users, orders: orders, catalog: catalog, stock: stock, logger: logger, demo: demo}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -57,6 +70,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /rest/users/{userId}", h.getUser)
 	mux.HandleFunc("GET /rest/users/{userId}/orders", h.listUserOrders)
 	mux.HandleFunc("GET /rest/products", h.listProducts)
+	mux.HandleFunc("GET /rest/demo/config", h.demoConfig)
 	mux.HandleFunc("POST /rest/orders", h.createOrder)
 }
 
@@ -91,6 +105,16 @@ type productResponse struct {
 	Name       string `json:"name"`
 	PriceCents int64  `json:"price_cents"`
 	Stock      int    `json:"stock"`
+}
+
+// demoConfigResponse is the GET /rest/demo/config contract: non-secret
+// runtime flags the learning UI displays alongside a request (e.g. which
+// inventory backend served it). Field names are camelCase to match the
+// frontend's TypeScript types directly.
+type demoConfigResponse struct {
+	InventoryMode     string `json:"inventoryMode"`
+	DataloaderEnabled bool   `json:"dataloaderEnabled"`
+	AppEnv            string `json:"appEnv"`
 }
 
 type createOrderRequest struct {
@@ -164,12 +188,30 @@ func (h *Handler) listUserOrders(w http.ResponseWriter, r *http.Request) {
 // listProducts returns the requested products joined with their current
 // stock. Unknown IDs are silently omitted so a dashboard render with a stale
 // product reference degrades instead of failing (M2 acceptance criteria).
+//
+// When the ids query parameter is absent entirely, the full catalog is
+// returned instead — the Create Order screen (B5) needs the whole product
+// list to populate its picker. An explicit but empty ids value (`?ids=` or
+// `?ids=,,`) is still a client error: only a fully missing parameter means
+// "list everything".
 func (h *Handler) listProducts(w http.ResponseWriter, r *http.Request) {
-	raw := strings.TrimSpace(r.URL.Query().Get("ids"))
-	if raw == "" {
-		writeError(w, http.StatusBadRequest, "ids query parameter is required")
+	query := r.URL.Query()
+	if !query.Has("ids") {
+		products, err := h.catalog.ListAll(r.Context())
+		if err != nil {
+			h.internalError(w, r, "list all products", err)
+			return
+		}
+		out, err := h.joinStock(r.Context(), products)
+		if err != nil {
+			h.internalError(w, r, "get stock", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"products": out})
 		return
 	}
+
+	raw := strings.TrimSpace(query.Get("ids"))
 	var ids []string
 	for _, id := range strings.Split(raw, ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -186,17 +228,38 @@ func (h *Handler) listProducts(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, "list products", err)
 		return
 	}
+	out, err := h.joinStock(r.Context(), products)
+	if err != nil {
+		h.internalError(w, r, "get stock", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"products": out})
+}
 
+// joinStock attaches current stock to each product. Shared by the
+// ids-filtered and list-all paths of listProducts so both use the exact
+// same product JSON shape.
+func (h *Handler) joinStock(ctx context.Context, products []catalog.Product) ([]productResponse, error) {
 	out := make([]productResponse, 0, len(products))
 	for _, p := range products {
-		stock, err := h.stock.GetStock(r.Context(), p.ID)
+		stock, err := h.stock.GetStock(ctx, p.ID)
 		if err != nil && !errors.Is(err, inventory.ErrProductNotFound) {
-			h.internalError(w, r, "get stock", err)
-			return
+			return nil, err
 		}
 		out = append(out, productResponse{ID: p.ID, Name: p.Name, PriceCents: p.PriceCents, Stock: stock.AvailableQuantity})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"products": out})
+	return out, nil
+}
+
+// demoConfig exposes non-secret runtime flags so the learning UI can display
+// which mode the backend is running in. Values are injected at construction
+// time (see DemoConfig) — nothing here reads the environment.
+func (h *Handler) demoConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, demoConfigResponse{
+		InventoryMode:     h.demo.InventoryMode,
+		DataloaderEnabled: h.demo.DataloaderEnabled,
+		AppEnv:            h.demo.AppEnv,
+	})
 }
 
 func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
