@@ -72,4 +72,4 @@ GraphQLは「クライアントが任意のクエリでDBを触る仕組み」�
 - `.env` の `GRAPHQL_PLAYGROUND_ENABLED` を `false` にしてAPIを再起動し、`GET /graphql` が404になる一方で `POST /graphql` は動き続けることを確認する（本番でPlaygroundだけを閉じる構成）。
 - 注文明細の多いユーザー（Alice）でRESTとGraphQLのバイト数差を比べ、明細数が増えると差がどう変わるか考える。
 
-詰まった場合は `git checkout checkpoint/m3` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m3` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。

@@ -11,12 +11,14 @@
 | リゾルバー（resolver） | クエリのフィールドごとにデータ取得を担当する関数。 | [第01章](./01-rest-and-graphql.md) |
 | introspection | スキーマ構造を問い合わせられる仕組み。 | [第01章](./01-rest-and-graphql.md) |
 | N+1問題 | 一覧取得1回＋関連データ取得N回で計1+N回のクエリが発生する現象。 | [第02章](./02-n-plus-one.md) |
+| 接続プール（connection pool） | アプリがDBへの接続を使い回すための仕組み。同時に使える接続の数に上限がある。 | [第02章](./02-n-plus-one.md) |
 | DataLoader | 同一リクエスト内の複数の取得要求をまとめて一括処理する仕組み。 | [第02章](./02-n-plus-one.md) |
 | バッチング（batching） | keyを1件ずつ取得したいという要求を短い時間だけ貯めてから、1回の一括取得にまとめること。 | [第02章](./02-n-plus-one.md) |
 | リクエストスコープ | 1つのHTTPリクエストの処理中だけ生きる範囲。 | [第02章](./02-n-plus-one.md) |
 | トレース（trace） | 1回のリクエストが内部でどんな順序・階層で処理されたかを木構造として記録したもの。 | [第03章](./03-tracing-basics.md) |
 | span | 処理の1区間を表す記録単位。名前・開始時刻・終了時刻・属性・親子関係を持つ。 | [第03章](./03-tracing-basics.md) |
 | Trace ID | 1つのリクエストに属するすべてのspanが共有する、リクエスト全体を貫く識別子。 | [第03章](./03-tracing-basics.md) |
+| Span ID | 個々のspanを一意に指す識別子。 | [第03章](./03-tracing-basics.md) |
 | 伝播（propagation） | spanの情報（context）を、関数呼び出しやプロセスをまたいで引き継いでいく規約。 | [第03章](./03-tracing-basics.md) |
 | traceparent | Trace ID・Span IDを載せてHTTP/gRPCの通信に乗せる、W3C標準のヘッダー。 | [第03章](./03-tracing-basics.md) |
 | カーディナリティ（cardinality） | ある項目が取りうる値の種類の多さ。値の種類が非常に多い状態を高カーディナリティと呼ぶ。 | [第03章](./03-tracing-basics.md) |
@@ -26,6 +28,7 @@
 | operation | クエリ・ミューテーション1回の実行。 | [第04章](./04-graphql-observability.md) |
 | exceptionイベント（exception event） | spanに付随する、発生時刻付きの記録。 | [第04章](./04-graphql-observability.md) |
 | resolver span | `Object.Field`の形（例: `resolver Query.user`）の名前を持つ、フィールドごとに張られるspan。 | [第04章](./04-graphql-observability.md) |
+| PII（Personally Identifiable Information） | 氏名やメールアドレスのような、個人を特定できる情報。 | [第04章](./04-graphql-observability.md) |
 | gRPC | HTTP/2上に構築されたRPC（Remote Procedure Call、遠隔手続き呼び出し）フレームワーク。 | [第05章](./05-grpc-boundaries.md) |
 | Protocol Buffers | `.proto`ファイルにメッセージ型とRPCを宣言すると各言語のコードを生成できるIDL（Interface Definition Language、契約定義言語）。 | [第05章](./05-grpc-boundaries.md) |
 | deadline | あらかじめ設定する「ここまでに応答がなければ諦める」という期限。 | [第05章](./05-grpc-boundaries.md) |
@@ -40,6 +43,7 @@
 | 構造化ログ | 自由なテキストではなく、機械的に解析できるキーと値の組として1行1レコードを出力するログ。 | [第06章](./06-apm-investigation.md) |
 | ラベル（label） | メトリクスの値に付随するキーと値の組。組合せごとに独立した時系列が1本作られる。 | [第06章](./06-apm-investigation.md) |
 | 障害注入 | `X-Demo-Scenario`ヘッダーに値を指定すると、対応する障害を注入できる仕組み。 | [第06章](./06-apm-investigation.md) |
+| DoS（Denial of Service） | サービス妨害。サービスを使えない状態や、極端に遅い状態に追い込むこと。 | [第06章](./06-apm-investigation.md) |
 | ベンダーロックイン | 特定の製品に依存しすぎて他社製品へ乗り換えるコストが高くなる状態。 | [第07章](./07-portability.md) |
 | テレメトリー | トレース・メトリクス・ログの総称。 | [第07章](./07-portability.md) |
 | OTLP | OpenTelemetry Protocol。テレメトリーをネットワーク越しに送るための共通のデータ形式。 | [第07章](./07-portability.md) |

@@ -28,7 +28,7 @@
    curl -s http://localhost:8889/metrics | grep -E 'commerce_orders|graphql_operation|http_server' | head -30
    ```
 
-4. **メトリクス→トレース**: 障害シナリオ `inventory_error` で注文作成を数回試み、`commerce_orders_failed_total` が増えることを確認してから、Jaegerで `app.operation=order.create` + `error=true` で該当トレースへ掘り下げる。
+4. **メトリクス→トレース**: 障害シナリオ `inventory_error` で注文作成を数回試み、`commerce_orders_failed_total` が増えることを確認してから（コード上の名前は `commerce.orders.failed`。Prometheus形式では `.` が `_` になり、カウンターには `_total` が付く。[第06章 §2](../text/06-apm-investigation.md)）、Jaegerで `app.operation=order.create` + `error=true` で該当トレースへ掘り下げる。
 5. ラベルを観察する: `commerce_orders_failed_total` の `reason` ラベルの値の種類を数える。ユーザーIDや注文IDがラベルに**ないこと**を確認する。
 
 ## 4. 実測結果（記入欄）
@@ -54,4 +54,4 @@
 - 「注文失敗率が5%を超えたらアラート」をPromQLで書くとどうなるか考える（`rate(commerce_orders_failed_total[5m])` を使う）。実際にアラートルールを作って発火させる演習は [m11の追加課題](./m11-tempo-grafana.md) にある。
 - アクセスログの `path` にはIDが入り得るのに、メトリクスのラベルには入れない — この非対称の理由を説明してみる。
 
-詰まった場合は `git checkout checkpoint/m10` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m10` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。

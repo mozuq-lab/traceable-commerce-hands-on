@@ -5,10 +5,10 @@
 ## n_plus_one_regression
 
 - **仕込み**: APIがDataLoaderのミドルウェアを装着しなくなる（`DATALOADER_ENABLED=true` のままなのに）。M5以前のnaiveパスが復活する。
-- **症状**: GraphQLダッシュボードとアシスタント問い合わせがやや遅い。明細の多いユーザーほど顕著。
-- **最短発見**: ダッシュボードの「DBクエリ数」が跳ね上がる（M4の基準値との比較）。Jaegerでは `repository.product.get` の階段が復活し、`repository.products.batch_get` が消えている。
+- **症状**: 所要時間にはほとんど現れない（商品取得が並行に走るため）。変化するのはダッシュボードの「DBクエリ数」で、明細の多いユーザーほど差が大きい。
+- **最短発見**: ダッシュボードの「DBクエリ数」が跳ね上がる（M4の基準値との比較）。Jaegerでは `repository.product.get` の群れ（明細の数だけ横に重なって並ぶ）が復活し、`repository.products.batch_get` が消えている。
 - **根本原因の説明**: リクエスト単位のバッチングが失われ、商品取得が明細数に比例するクエリになった。設定値と実挙動の乖離（フラグはtrueなのに効いていない）に踏み込めれば満点。
-- **再発防止の例**: `graphql_operation_duration` のp95アラート + 「クエリ数/リクエスト」のメトリクス化。
+- **再発防止の例**: 「クエリ数/リクエスト」をメトリクス化し、アラートを設定する。N+1は1回のリクエストの所要時間には出にくいので、`graphql_operation_duration` のp95だけでは気づきにくい。
 
 ## inventory_deadline
 

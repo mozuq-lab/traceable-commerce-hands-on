@@ -12,18 +12,20 @@ REST・GraphQL・gRPC・OpenTelemetry・分散トレーシング・APM・LLMの�
 
 ```sh
 make bootstrap   # Goとnpmの依存関係をインストールし、.env.example から .env を作成する
-make migrate-up  # Postgresのスキーママイグレーションを適用する
+make up-core     # Postgres・OTel Collector・Jaeger・API・在庫サービス・AIアシスタント・Webアプリを起動する
+make migrate-up  # 起動したPostgresへスキーママイグレーションを適用する
 make seed        # デモ用のユーザー・商品・注文を投入する
-make up-core     # Postgres・OTel Collector・Jaeger・API・Webアプリを起動する
 make smoke       # ヘルスエンドポイントとJaeger UIの応答を確認する
 make down        # すべて停止する
 ```
+
+`migrate-up` と `seed` は `up-core` が起動したPostgresに対して実行するので、必ず `up-core` の後に実行する。投入したデータはDockerのボリュームに残るため、`make down` の後の2回目以降は `make up-core` だけで元の状態に戻る。
 
 Docker Composeで起動するコンテナ（Postgres・Collector・Jaeger、`make up-plus`のTempo・Loki・Prometheus・Grafanaなど）のポートは、`127.0.0.1`だけに公開している。認証のない管理画面（Grafanaは誰でも管理者として入れる設定）を、同じネットワークにいる他人から開けないようにするためである。別のマシンのブラウザから開きたい場合はSSHのポートフォワードを使う（`docs/troubleshooting.md` 15番）。
 
 その他のコマンド: `make generate`、`make fmt`、`make lint`、`make test`、`make test-integration`、`make test-e2e`。コマンド全体の一覧は `AGENTS.md` を参照。
 
-`make test-e2e` は起動中のスタックに対してPlaywrightを実行する。先に `make migrate-up && make seed` のうえ `make up-core` でスタックを起動しておくこと。
+`make test-e2e` は起動中のスタックに対してPlaywrightを実行する。先に `make up-core` でスタックを起動し、`make migrate-up && make seed` まで済ませておくこと。AIサポート画面のテストは `LLM_PROVIDER=fake`（既定）を前提にしている。M13で `.env` を `openai` に切り替えた場合は、`fake` に戻してから実行する（`openai` のままだとテストが失敗するうえ、LLMへの実リクエストが発生する）。
 
 ## リポジトリ構成
 
@@ -114,10 +116,26 @@ GraphQLの `OrderItem.product` と `Product.stock` リゾルバーは、**意図
 - GraphQL Playgroundは `.env` の `GRAPHQL_PLAYGROUND_ENABLED=true` で `GET /graphql` に表示される（`APP_ENV=production` では強制無効）。M3より前に作成した `.env` にはこのキーが無いため、必要なら `.env.example` を参考に追記する。
 - スキーマは `services/api/graph/schema.graphqls` が唯一の情報源で、Goの実行コード（gqlgen）とTypeScript型（GraphQL Code Generator）を `make generate` で再生成する。生成物はコミットする。
 
-## チェックポイントの復帰方法
+## チェックポイントの使い方
 
-各マイルストーンの完了時点には `checkpoint/m<N>` というGitタグが付与されている。
+各マイルストーンを完了した時点の状態には、`checkpoint/m<N>` というGitタグが付いている。`checkpoint/m<N>` は「M<N>を完了した状態」であり、同時に「次のマイルストーンの開始地点」でもある（例: `checkpoint/m4` はM4を完了した状態で、M5の開始地点）。
 
-- 演習中に詰まったら、次のマイルストーンの開始地点へ `git checkout checkpoint/m<N>` で移動できる。
-- 穴埋め課題（`LAB(...)` マーカー）で詰まった場合は、`git checkout -- <対象ファイル>` で模範実装へ戻せる。
-- 各演習書（`docs/labs/`）にも、詰まったときにどの `checkpoint/mX` へ戻ればよいかを記載する。
+- マイルストーンNで詰まり、完了した状態から先へ進みたい → `checkpoint/m<N>` へ移動する。
+- マイルストーンNを最初からやり直したい → 1つ前の `checkpoint/m<N-1>` へ移動する。
+- 穴埋め課題（`LAB(...)` マーカー）で詰まった → チェックポイントは使わず、`git checkout -- <対象ファイル>` でそのファイルだけを模範実装に戻す。
+
+移動の手順（例: `checkpoint/m4` へ移動する場合）:
+
+```sh
+make down                    # いま起動しているものを止める
+git stash                    # 自分の変更を退避する（残したい変更はコミットしてもよい）
+git checkout checkpoint/m4   # 移動する（どのブランチにもいない detached HEAD の状態になる）
+make up-core                 # その時点の構成で起動し直す
+```
+
+元の作業へ戻るときは、`make down` の後に `git checkout main` を実行し、退避した変更があれば `git stash pop` で戻す。
+
+- 移動の前に `make down` を実行するのは、起動するサービスや止め方がチェックポイントごとに違い、移動した後の `make down` では止めきれないことがあるためである。
+- 教材テキスト（`docs/text/`）と追加演習（x1・x2）は `main` にしかない。チェックポイントへ移動している間は、GitHub上で読む。
+- チェックポイントのDocker構成（イメージのバージョンなど）は、その時点のものである。最新の構成は `main` にある。
+- 各演習書（`docs/labs/`）の末尾にも、そのマイルストーンのチェックポイント名を記載している。

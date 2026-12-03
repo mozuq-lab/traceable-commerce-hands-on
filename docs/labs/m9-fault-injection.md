@@ -29,7 +29,7 @@
 1. **注文作成のp95悪化**: シナリオを `db_slow` にして注文を数回作成し、「注文が遅い」という報告だけを頼りに、遅延の主要spanを特定する。
 2. **HTTP 200なのに失敗**: `graphql_partial_error` でダッシュボードを表示し、HTTPステータスが200のままであることをNetworkタブで確認した上で、Jaegerで失敗した操作を見つける検索条件を作る。
 3. **DBかgRPCか**: `inventory_slow` と `db_slow` をそれぞれ実行し、「どちらもダッシュボードが遅い」状態から、**トレースだけで**どちらの下流が遅いのか判別する。
-4. **N+1と単純な遅いSQLの見分け**: `n_plus_one` と `db_slow` のトレースを比較し、「小さいspanの階段が並ぶ」型と「1つのspanが長い」型の違いを言語化する。
+4. **N+1と単純な遅いSQLの見分け**: `n_plus_one` と `db_slow` のトレースを比較し、「小さいspanが群れになって並ぶ」型と「1つのspanが長い」型の違いを言語化する。
 
 ## 4. 実測結果（記入欄）
 
@@ -38,11 +38,11 @@
 
 ## 5. 期待される観測結果
 
-- `db_slow`: 遅延はリポジトリのメソッド呼び出し1回につき約300ms固定で乗る（`services/api/internal/persistence/postgres/product_repository.go`の`sleep`）。DataLoader有効時（既定、`DATALOADER_ENABLED=true`）はダッシュボードの商品取得が`repository.products.batch_get`1回にバッチされるため、商品点数に関わらず約300ms固定で頭打ちになる。DataLoader無効時（`.env`で`DATALOADER_ENABLED=false`にした場合）は`repository.product.get`がクエリ数だけ個別に呼ばれるため、約300ms×クエリ数に伸びる。なお`n_plus_one`シナリオとの同時注入はできない（`X-Demo-Scenario`ヘッダーは単一値のため）。
+- `db_slow`: 遅延はリポジトリのメソッド呼び出し1回につき約300ms固定で乗る（`services/api/internal/persistence/postgres/product_repository.go`の`sleep`）。DataLoader有効時（既定、`DATALOADER_ENABLED=true`）はダッシュボードの商品取得が`repository.products.batch_get`1回にバッチされるため、商品点数に関わらず約300ms固定で頭打ちになる。DataLoader無効時（`.env`で`DATALOADER_ENABLED=false`にした場合）は`repository.product.get`が明細の数だけ個別に呼ばれる。ただしgqlgenが並行に実行するので、各spanが約300msのまま横に重なり、全体も約300ms強にとどまる（約300ms×クエリ数にはならない）。なお`n_plus_one`シナリオとの同時注入はできない（`X-Demo-Scenario`ヘッダーは単一値のため）。
 - `inventory_slow`: `inventory.v1.InventoryService/GetStock` のclient/server spanが約2.5秒 — ただしdeadline(2s)が先に切れて `DEADLINE_EXCEEDED` になり、エラーとして観測される。
 - `inventory_error`: 同RPCが即座に `Internal` で失敗し、GraphQLレスポンスは `INTERNAL` コードのエラーになる。
 - `graphql_partial_error`: HTTPは200のまま、`errors[]` に `DEMO_FAILURE` と失敗したフィールドのpathが並ぶ。operation spanはエラー扱い。
-- `n_plus_one`: DBクエリ数が跳ね上がり、トレースに小さな `repository.product.get` spanの階段が現れる（`db_slow` の「1本が長い」と対照的）。
+- `n_plus_one`: DBクエリ数が跳ね上がり、トレースに小さな `repository.product.get` spanが明細の数だけ、ほぼ同じ時刻から横に重なって並ぶ「群れ」が現れる（`db_slow` の「1本が長い」と対照的）。商品取得が並行に走るので、所要時間はほとんど伸びない。
 - `broken_propagation`: 注文のトレースから inventory 部分が消え、`ReserveStock` 以下が**別の Trace ID** の断片として現れる（`app.scenario=broken_propagation` で検索すると見つかる）。他の5シナリオと違い、1つのトレース内の異常ではなく、トレースそのものが千切れる。`inventorygrpc.Client`が在庫gRPC呼び出しにだけ作用するため、`INVENTORY_MODE=local`では在庫解決がgRPCを経由せず無効（本演習は手順1の`INVENTORY_MODE=grpc`が前提）。
 - すべて `app.scenario` 属性で検索でき、`APP_ENV=production` ではヘッダーが無視される。
 
@@ -56,4 +56,4 @@
 - 各シナリオについて「本番でこれが起きたときに最初に見るべき画面」を1つずつ決めておく。
 - この演習の障害（例: `inventory_error`）を題材に実際にRCAを1枚書いてみる。記入済みの例は [rca-example.md](../rca-example.md) にある。
 
-詰まった場合は `git checkout checkpoint/m9` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m9` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。

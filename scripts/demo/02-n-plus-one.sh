@@ -52,4 +52,4 @@ say ""
 DELTA=$((NPLUSONE_DB - NORMAL_DB))
 say "=== まとめ ==="
 say "DBクエリ数: 通常=${NORMAL_DB} → n_plus_one=${NPLUSONE_DB} （差分 +${DELTA}）"
-say "Jaegerで両方のTrace IDを開き、'repository.product.get' spanの階段（n_plus_one側だけ）を比較する: http://localhost:${JAEGER_UI_PORT}"
+say "Jaegerで両方のTrace IDを開き、'repository.product.get' spanの群れ（n_plus_one側だけ。明細の数だけ横に重なって並ぶ）を比較する: http://localhost:${JAEGER_UI_PORT}"

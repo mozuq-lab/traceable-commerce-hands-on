@@ -87,7 +87,7 @@ export const LABS: LabEntry[] = [
     goal:
       "クライアント通信が1回でも、バックエンドのDBクエリは注文明細の数に比例して増えることを実測し、通信回数と処理効率が別問題であることを確認する。",
     steps: [
-      "GraphQLモードでユーザーを変えながらDBクエリ数を記録する（Aliceは12明細）",
+      "GraphQLモードでユーザーを変えながらDBクエリ数を記録する（Aliceの直近3件の注文には明細12件の注文が含まれる）",
       "RESTモードでも同じユーザーを表示しDBクエリ数を比較する",
       "DEMO_DB_DELAY_MS=100 を設定して再起動し、明細数と所要時間の関係を比較する",
     ],
@@ -97,9 +97,9 @@ export const LABS: LabEntry[] = [
       { id: "3", prompt: "DEMO_DB_DELAY_MS=100 にするとAliceのダッシュボード所要時間は約何ms増えるか" },
     ],
     expected: [
-      "DBクエリ数は明細数にほぼ比例して増える（目安: 2 + 注文数 + 2×明細数、INVENTORY_MODE=local前提）",
+      "DBクエリ数は明細数にほぼ比例して増える（目安: 既定のgrpcモードで 2 + 注文数 + 明細数、localモードで 2 + 注文数 + 2×明細数）",
       "HTTPリクエスト数はGraphQL=1のまま変わらない（通信回数と処理効率は別の軸）",
-      "DEMO_DB_DELAY_MS=100では所要時間の増分がクエリ数×100msにほぼ一致する",
+      "DEMO_DB_DELAY_MS=100でも所要時間の増分は明細数に比例せず約100msにとどまる（商品取得が並行に走るため。N+1のコストはDBへの負荷として残る）",
       "RESTは商品取得が一括1回なので、明細数が増えてもクエリ数の伸びが緩やか",
     ],
     checkpoint: "checkpoint/m4",
@@ -119,12 +119,13 @@ export const LABS: LabEntry[] = [
     predictions: [
       {
         id: "1",
-        prompt: "Alice（12明細）のダッシュボードのDBクエリ数は、DataLoader OFF / ON でそれぞれ何回か",
+        prompt: "Alice（明細12件の注文を含む）のダッシュボードのDBクエリ数は、DataLoader OFF / ON でそれぞれ何回か",
       },
     ],
     expected: [
       "DataLoader ONで商品取得のクエリは明細数に関係なく原則1回になる",
-      "在庫（stock）のクエリは明細数ぶん残る（改善はまとめ方を実装した範囲のみ効く）",
+      "DEMO_DB_DELAY_MS=100でも所要時間はOFF/ONでほとんど変わらず、DataLoaderの効果はクエリ数の減少として現れる",
+      "在庫（stock）の取得は明細数ぶん残る（grpcモードではgRPC呼び出し、localモードではDBクエリとして。改善はまとめ方を実装した範囲のみ効く）",
       "lab-reset-g1直後は4テストが失敗し、実装が仕様を満たすと全テストがgreenになる",
       "リクエストをまたいでキャッシュは共有されない",
     ],
@@ -150,7 +151,7 @@ export const LABS: LabEntry[] = [
     expected: [
       "1リクエストの全spanが同じTrace IDを持ち、各spanは異なるSpan IDを持つ",
       "GraphQLダッシュボードはdashboard.viewの下にrepository.*が並ぶ木構造になる",
-      "DataLoader ONでは商品取得spanの階段がrepository.products.batch_get 1本に置き換わる",
+      "DataLoader OFFで明細の数だけ横に重なって並ぶ商品取得spanが、ONではrepository.products.batch_get 1本に置き換わる",
       "Collectorを止めてもAPIはエラーにならず動き続ける（テレメトリーは業務を止めない）",
     ],
     checkpoint: "checkpoint/m6",
@@ -229,7 +230,7 @@ export const LABS: LabEntry[] = [
     expected: [
       "db_slowはDB系spanが伸び、inventory_slowはgRPC spanがdeadlineでDEADLINE_EXCEEDEDになる",
       "inventory_errorは即座にInternalで失敗し、graphql_partial_errorはHTTP200のままerrors[]にDEMO_FAILUREが並ぶ",
-      "n_plus_oneは小さなspanの階段、db_slowは1本の長いspanという対照的な形になる",
+      "n_plus_oneは小さなspanの群れ、db_slowは長いspanという対照的な形になる",
       "broken_propagationだけはトレースそのものが千切れ、inventory以下が別のTrace IDの断片になる",
     ],
     checkpoint: "checkpoint/m9",
@@ -373,7 +374,7 @@ export const LABS: LabEntry[] = [
     predictions: [],
     expected: [
       "3つの障害はそれぞれ違う道具（トレースの形／品質スコア／DBクエリ数等）で最も早く見つかる",
-      "「遅い」系の障害はトレースのウォーターフォールの形（階段か、1本の長いspanか、途中で切れているか）が語る",
+      "「遅い」系の障害はトレースのウォーターフォールの形（同じspanの群れか、1本の長いspanか、途中で切れているか）が語る",
       "「誤答」系の障害はHTTPもトレースも正常に見え、回答内容と根拠（tool結果）の突き合わせでしか捕まらない",
       "DBクエリ数・DEADLINE_EXCEEDED・tool.ok=false は、それぞれ過去のラボ（M4/M8/M12）のsignatureそのもの",
     ],

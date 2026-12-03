@@ -109,8 +109,9 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	// DEMO_DB_DELAY_MS slows product lookups so the N+1 lab (M4) can turn a
-	// query-count difference into a visible latency difference.
+	// DEMO_DB_DELAY_MS slows every product lookup for the N+1 lab (M4). gqlgen
+	// resolves the per-item lookups concurrently, so the delays overlap instead
+	// of adding up: the lab uses that to show N+1 costs DB load, not latency.
 	var demoDelay time.Duration
 	if raw := os.Getenv("DEMO_DB_DELAY_MS"); raw != "" {
 		ms, err := strconv.Atoi(raw)

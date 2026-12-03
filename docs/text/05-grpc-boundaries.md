@@ -2,7 +2,7 @@
 
 ## 1. なぜサービスを分けるのか、なぜgRPCか
 
-ここまでの注文（Order）と在庫（inventory）は同一プロセス内のモジュールとして呼び合ってきた。在庫のように更新頻度やスケール要件が異なる領域は独立したサービスに切り出されることが多い——デプロイ単位を分け、片方の変更がもう片方を道連れにしないためである。本リポジトリは在庫を`services/inventory`（以下commerce-inventory）に切り出し、注文側の`services/api`（以下commerce-api）から**gRPC**（HTTP/2上に構築されたRPC——Remote Procedure Call、遠隔手続き呼び出し——フレームワーク）で呼ぶ。契約はProtocol Buffers（`.proto`ファイルにメッセージ型とRPCを宣言すると各言語のコードを生成できるIDL——Interface Definition Language、契約定義言語）で定義し、そこからコードを生成する。
+ここまでの注文（Order）と在庫（inventory）は同一プロセス内のモジュールとして呼び合ってきた。在庫のように更新頻度やスケール要件が異なる領域は、独立したサービスに切り出されることが多い。デプロイ単位を分け、片方の変更がもう片方を道連れにしないためである。本リポジトリは在庫を`services/inventory`（以下commerce-inventory）に切り出し、注文側の`services/api`（以下commerce-api）から**gRPC**で呼ぶ。gRPCは、HTTP/2の上に構築されたRPC（Remote Procedure Call、遠隔手続き呼び出し）のフレームワークである。呼び出しの契約はProtocol Buffersで定義し、そこからコードを生成する。Protocol Buffersは、`.proto`ファイルにメッセージ型とRPCを宣言すると各言語のコードを生成できるIDL（Interface Definition Language、契約定義言語）である。
 
 RESTとの違いは、契約ファースト（第3節）と型付きスタブ生成（JSONを手で組まず生成されたクライアント関数を型付きで呼ぶ）の2点が大きい。ストリーミングも可能だが本リポジトリは1往復のunary RPCのみを使う。
 
@@ -20,7 +20,7 @@ gRPCの契約は`proto/inventory/v1/inventory.proto`という1ファイルがす
 
 ## 4. deadline必須: `INVENTORY_GRPC_TIMEOUT_MS`
 
-gRPCクライアント（`services/api/internal/inventorygrpc/client.go`）は3つのRPCすべてでdeadline（あらかじめ設定する「ここまでに応答がなければ諦める」という期限。Goでは`context.WithTimeout`で設定し、gRPCがmetadata——gRPCにおけるHTTPヘッダー相当の付帯情報——経由で相手にも伝える）を設定する。時間は`.env.example`の`INVENTORY_GRPC_TIMEOUT_MS`（既定値2000ミリ秒）で決まり、未設定時のコード側既定値（`inventorygrpc.DefaultTimeout`＝2秒）とも一致する。
+gRPCクライアント（`services/api/internal/inventorygrpc/client.go`）は、3つのRPCすべてでdeadlineを設定する。deadlineとは、あらかじめ決めておく「ここまでに応答がなければ諦める」という期限である。Goでは`context.WithTimeout`で設定し、gRPCはその期限をmetadata（gRPCにおけるHTTPヘッダー相当の付帯情報）に載せて相手にも伝える。時間は`.env.example`の`INVENTORY_GRPC_TIMEOUT_MS`（既定値2000ミリ秒）で決まり、未設定時のコード側既定値（`inventorygrpc.DefaultTimeout`＝2秒）とも一致する。
 
 同一プロセス内の呼び出しと異なり、ネットワーク越しの呼び出しは相手のハングやパケット消失で応答が永遠に返らないことがある。deadlineが無ければ呼び出し側のgoroutineは待ち続けたまま巻き込まれ、積み重なるとプロセス全体のリソースを食い潰す。deadlineは「相手が壊れていても自分は壊れない」ための自衛であり、ネットワーク越しの呼び出しに必須の理由である。
 
@@ -42,7 +42,13 @@ commerce-inventory側（`services/inventory/internal/server/grpc.go`の`toStatus
 
 ## 8. コラム: 境界を跨ぐ整合性と補償
 
-注文作成（`services/api/internal/order/service.go`）は、在庫予約（`Reserve`）→注文レコード作成という2段の更新である。後者はPostgresのトランザクションで守れるが、予約は既定の`grpc`モードでは別サービスの持ち物であり、**2つをまとめて原子的に実行することはできない**——分散トランザクション（複数サービスに跨る更新の原子性の問題）である。本リポジトリの答えは補償（compensation）: 注文作成に失敗したら`Release`で前段の予約を逆操作で打ち消す。「ローカルな更新＋失敗時の補償」の連鎖で整合性へ近づけるこの形はSagaパターンの最小例である。境界を跨ぐロックに頼らないのは、他サービスの応答を待つ間ロックを握り続けると可用性が壊れるためである。補償自体も失敗しうることには注意——その場合は誰からも参照されない孤児予約が残り、本番なら突き合わせジョブで回収する、とコードに注記がある。この顛末はトレースにも形として残る: 失敗した注文作成では`inventory.reserve`→失敗した`repository.order.create`→`inventory.release`が同一Trace IDの下に並び、補償が走ったことを後から確認できる。
+注文作成（`services/api/internal/order/service.go`）は、在庫予約（`Reserve`）→注文レコード作成という2段の更新である。後者はPostgresのトランザクションで守れるが、予約は既定の`grpc`モードでは別サービスの持ち物である。そのため**2つをまとめて原子的に実行する手段がない**。複数サービスに跨る更新の原子性をどう保つかという、分散トランザクションの問題である。
+
+本リポジトリの答えは補償（compensation）である。注文作成に失敗したら、`Release`で前段の予約を逆操作で打ち消す。「ローカルな更新＋失敗時の補償」の連鎖で整合性へ近づけるこの形は、Sagaパターンの最小例である。境界を跨ぐロックに頼らないのは、他サービスの応答を待つ間ロックを握り続けると可用性が壊れるためである。
+
+補償自体も失敗しうることには注意が要る。その場合は誰からも参照されない孤児予約が残り、本番なら突き合わせジョブで回収する、とコードに注記がある。
+
+この顛末はトレースにも形として残る。失敗した注文作成では、`inventory.reserve`→失敗した`repository.order.create`→`inventory.release`が同一Trace IDの下に並び、補償が走ったことを後から確認できる。
 
 ## この章に対応する演習
 

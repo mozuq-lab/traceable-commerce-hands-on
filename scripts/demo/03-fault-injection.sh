@@ -54,8 +54,8 @@ order_request() {
 note_for() {
   case "$1" in
     normal) echo "他シナリオと比較する基準トレース" ;;
-    n_plus_one) echo "小さな repository.product.get spanの階段が並ぶ（DBクエリ数が跳ね上がる）" ;;
-    db_slow) echo "repository spanが1呼び出しにつき約300ms固定で伸びる（DataLoader既定ONなら repository.products.batch_get 1回=約300msで頭打ち。DATALOADER_ENABLED=false時のみ約300ms×クエリ数。階段でなく1本が長い点がn_plus_oneと対照的）" ;;
+    n_plus_one) echo "小さな repository.product.get spanが明細の数だけ横に重なって並ぶ（DBクエリ数が跳ね上がるが、並行に走るので所要時間はほとんど伸びない）" ;;
+    db_slow) echo "repository spanが1呼び出しにつき約300ms固定で伸びる（DataLoader既定ONなら repository.products.batch_get 1回=約300ms。DATALOADER_ENABLED=falseでも商品取得は並行に走るので全体は約300ms強。小さいspanの群れではなく長いspanになる点がn_plus_oneと対照的）" ;;
     inventory_slow) echo "ReserveStock spanが約2秒でDEADLINE_EXCEEDED（注入遅延2.5秒 > deadline 2秒）" ;;
     inventory_error) echo "ReserveStock spanが即座にInternalで失敗する" ;;
     graphql_partial_error) echo "対象商品を含む場合のみ、HTTP 200のままerrors[]にDEMO_FAILUREが入る（operation spanはエラー扱い）" ;;

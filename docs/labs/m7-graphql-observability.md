@@ -54,4 +54,4 @@ GraphQLのエラーはレスポンスボディ内の `errors` 配列で表現さ
 - `resolver Order.status` のspanが存在しない理由（自明なresolverはspan化しない）を、カーディナリティとノイズの観点で説明してみる。
 - 部分エラー（ordersは返るがstockだけ失敗する等）をどう作れるか考える（M9の障害注入で実際に試す）。
 
-詰まった場合は `git checkout checkpoint/m7` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m7` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。

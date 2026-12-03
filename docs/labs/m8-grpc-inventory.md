@@ -46,4 +46,4 @@ Order logicは `inventory.Inventory` という**ドメインインターフェ�
 - client spanとserver spanの開始時刻・終了時刻の差から、ネットワーク＋シリアライズのオーバーヘッドを見積もる。
 - 予約が非冪等である理由と、安全にリトライ可能にする設計（idempotency key等）を考える。
 
-詰まった場合は `git checkout checkpoint/m8` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m8` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。

@@ -60,4 +60,4 @@ OpenAI互換ゲートウェイ（OpenRouter等）でも `OPENAI_BASE_URL` の差
 - プロンプト（`SYSTEM_PROMPT`）を変えて `PROMPT_VERSION` を上げ、スコアの変化をprompt versionで追えることを確認する。
 - self-hosted Langfuse（別Composeスタック）を立て、`LANGFUSE_BASE_URL` の変更だけで切り替わることを確認する。
 
-詰まった場合は `git checkout checkpoint/m13` でこのマイルストーン完了時点へ戻れる。G3で詰まった場合は `git checkout -- services/assistant/src/masking.ts` で模範実装に戻せる。
+詰まった場合は `git checkout checkpoint/m13` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。G3で詰まった場合は `git checkout -- services/assistant/src/masking.ts` で模範実装に戻せる。

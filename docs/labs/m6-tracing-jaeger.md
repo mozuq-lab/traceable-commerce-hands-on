@@ -19,7 +19,7 @@
 1. `make down && make up-core` で再起動する（API再ビルドのため）。
 2. GraphQLモードでダッシュボードを表示し、画面の「Trace ID」の隣の「Jaegerで開く」リンクを押す（またはTrace IDをコピーして `http://localhost:16686` で検索する）。
 3. トレースの木構造・各spanの所要時間・属性（`app.operation`、`app.module`、`http.route`）を観察し、事前予測と比べる。
-4. `.env` の `DATALOADER_ENABLED` を切り替えて再起動し、同じユーザーのウォーターフォールを比較する（`DEMO_DB_DELAY_MS=100` にすると差が見やすい）。
+4. `.env` の `DATALOADER_ENABLED` を切り替えて再起動し、同じユーザーのウォーターフォールを比較する（`DEMO_DB_DELAY_MS=100` にすると各spanが長く表示され、並び方が見やすい）。
 5. `curl -X POST http://localhost:8080/rest/orders ...` で注文を作成し、Jaegerのoperation検索で `order.create` を選んでトレースを開く。`inventory.reserve` が子として続くことを確認する。
 6. 存在しない商品IDで注文を作成し、エラーになったspanの色・status・exceptionイベントを確認する。
 7. `docker compose stop otel-collector` でCollectorを止め、ダッシュボードが**動き続ける**ことを確認してから `docker compose start otel-collector` で戻す。
@@ -43,7 +43,7 @@
 - 1リクエストのすべてのspanが**同じTrace ID**を持ち、各spanは**異なるSpan ID**を持つ。
 - GraphQLダッシュボードの構造はおおよそ:
   `POST /graphql`（server span）→ `dashboard.view` → `repository.user.get` / `repository.orders.list` / 明細ごとの `repository.product.get`・`repository.inventory.get_stock`。
-- DataLoader ONでは並んだ `repository.product.get` の階段が `repository.products.batch_get` 1本に置き換わる。
+- DataLoader OFFでは `repository.product.get` が明細の数だけ、ほぼ同じ時刻から横に重なって並ぶ（gqlgenが並行に解決するため）。ONではそれが `repository.products.batch_get` 1本に置き換わる。
 - 注文作成では `order.create` の下に `repository.*` と `inventory.reserve` がぶら下がる。エラー時はspanに `error` status と `exception` イベントが付く。
 - Collectorを止めてもAPIはエラーにならず動き続ける（テレメトリーは業務を止めない）。ログに送信失敗の警告が出るだけ。
 - 画面の `X-Trace-ID` はJaegerで検索できる本物のTrace IDになっている。
@@ -59,4 +59,4 @@ OpenTelemetryは「spanの生成と伝播（SDK）」と「保存と可視化（
 - REST モードでダッシュボードを表示すると、なぜ3つの**別々の**トレースになるのか説明してみる。
 - `.env` に `TRACE_SAMPLER_RATIO=0.2` を追記して `make down && make up-core` で再起動し、GraphQLモードでダッシュボードを10回ほど読み込む。Jaegerで検索できるトレース件数は間引かれて減るが、`curl -s http://localhost:8889/metrics | grep graphql_operation_count_total` で見えるカウンタは10回分そのまま増えていることを確認する。なぜなら、メトリクスの計測（`sdkmetric.NewMeterProvider`）にはサンプラーという概念がなく、トレースのサンプラーとは完全に独立した経路で常に全量集計されるため — 「間引かれるのはトレースだけ」という事実がここで体感できる。確認したら `.env` を空に戻す（`TRACE_SAMPLER_RATIO=`、既定のAlwaysOnへ）。
 
-詰まった場合は `git checkout checkpoint/m6` でこのマイルストーン完了時点へ戻れる。G2で詰まった場合は `git checkout -- services/api/internal/tracing/order_create.go` で模範実装に戻せる。
+詰まった場合は `git checkout checkpoint/m6` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。G2で詰まった場合は `git checkout -- services/api/internal/tracing/order_create.go` で模範実装に戻せる。

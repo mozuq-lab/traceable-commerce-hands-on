@@ -37,12 +37,13 @@ M4で実測したN+1を、リクエストスコープのDataLoaderで改善し�
 
 ## 5. 期待される観測結果
 
-- DataLoader ONで、商品取得のクエリは**注文明細の数に関係なく原則1回**になる（例: 12明細で `2 + 注文数 + 12×2` 回 → 商品分の11回が消える）。
-- 在庫（`Product.stock`）のクエリは明細数ぶん残る。DataLoaderは「まとめ方を実装したものだけ」を改善する。
+- DataLoader ONで、商品取得のクエリは**注文明細の数に関係なく原則1回**になる。既定の `INVENTORY_MODE=grpc` では、OFFの `2 + 注文数 + 明細数` 回が、ONで `3 + 注文数` 回になる（`make seed` 直後のAliceは直近3件の注文で明細が計14件あり、その14回の商品取得が1回にまとまる）。
+- `DEMO_DB_DELAY_MS=100` を組み合わせても、所要時間はOFFとONでほとんど変わらない。M4で見たとおり、OFFでも商品取得は並行に走るためである。DataLoaderの効果は、所要時間よりもDBに届くクエリ数の減少として現れる。
+- 在庫（`Product.stock`）の取得は明細数ぶん残る（既定の `grpc` モードではgRPC呼び出しとして、`local` モードではDBクエリとして）。DataLoaderは「まとめ方を実装したものだけ」を改善する。
 - `make lab-reset-g1` 直後は `TestBatchProducts_*` の4テストが失敗し、実装が仕様を満たすと全テストがgreenになる。
 - リクエストをまたいでキャッシュは共有されない（`TestLoadersDoNotShareCacheAcrossRequests`）。
 
-> 補足: 上記のクエリ数は、在庫（stock）の解決もこのサービスのPostgresクエリとして数えられる構成（`INVENTORY_MODE=local`）が前提である。既定の `INVENTORY_MODE=grpc`（後の章で学ぶ切替設定）では、stock分は別サービスへの呼び出しになり `X-DB-Query-Count` に現れない。式どおりに数えたい場合は、`.env` で `INVENTORY_MODE=local` に変更して `make down && make up-core` で再起動する（詳細は[第02章 §3](../text/02-n-plus-one.md)）。
+> 補足: 既定の `INVENTORY_MODE=grpc`（後の章で学ぶ切替設定）では、在庫（stock）を別サービスへの呼び出しで取得するため、その分は `X-DB-Query-Count` に現れない。`.env` で `INVENTORY_MODE=local` に変更して `make down && make up-core` で再起動すると、在庫の取得もこのサービスのPostgresクエリとして数えられ、OFFで `2 + 注文数 + 2 × 明細数` 回、ONで `3 + 注文数 + 明細数` 回になる（詳細は[第02章 §3](../text/02-n-plus-one.md)）。
 
 ## 6. なぜそうなるのか
 
@@ -53,4 +54,4 @@ DataLoaderは、リゾルバーが発行する「1件ずつのロード要求」
 - `Product.stock` にも同じ仕組みを適用するとしたら、batch関数のSQLはどうなるか設計してみる（実装はM8でgRPC化されるため任意）。
 - batch関数に渡るkeysの中身を `t.Log` で観察し、時間窓（`WithWait`）を0にするとバッチがどう変わるか試す。
 
-詰まった場合は `git checkout checkpoint/m5` でこのマイルストーン完了時点へ戻れる。G1で詰まった場合は `git checkout -- services/api/graph/loader/batch.go` で模範実装に戻せる。
+詰まった場合は `git checkout checkpoint/m5` で、このマイルストーンを完了した状態（次のマイルストーンの開始地点）へ移動できる。移動前の準備と元の作業へ戻る方法は、READMEの「チェックポイントの使い方」を参照。G1で詰まった場合は `git checkout -- services/api/graph/loader/batch.go` で模範実装に戻せる。

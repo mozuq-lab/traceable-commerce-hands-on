@@ -2,9 +2,20 @@
 
 ## 1. 題材: 注文状況を答えるサポートアシスタント
 
-本章の題材は`commerce-assistant`（`services/assistant/`、ポート8082、以下assistant）が提供する`POST /assistant/ask`である。注文ID（UUID）を含む質問を送ると、トレースは次の構造になる。
+本章の題材は`commerce-assistant`（`services/assistant/`、ポート8082、以下assistant）が提供する`POST /assistant/ask`である。注文ID（UUID）を含む質問を送ると、トレースは次の木構造になる。字下げが親子関係を表し、同じ深さの行は上から実行順に並ぶ。
 
-`support.answer`（質問応答全体を包む業務span）→`input.validate`（入力検証）→`llm.generate`（1回目のLLM呼び出し）→`tool.get_order_status`（ツール呼び出し）→GraphQLの`resolver Query.order`（第04章既出のresolver span命名規則に従う）とその配下の`repository.order.get`（第03章既出）→`llm.generate`（2回目）。
+```text
+support.answer                         質問応答全体を包む業務span
+├─ input.validate                      入力検証
+├─ llm.generate                        1回目のLLM呼び出し（ツールを使うか決める）
+├─ tool.get_order_status               ツール呼び出し
+│  └─ POST                             assistantが送るHTTPリクエスト
+│     └─ POST /graphql                 ここからcommerce-api側のspan
+│        └─ GraphQL query              operation span（第04章）
+│           └─ resolver Query.order    resolver span（第04章）
+│              └─ repository.order.get DBアクセス（第03章）
+└─ llm.generate                        2回目のLLM呼び出し（回答を作る）
+```
 
 ツール呼び出しは**tool calling**（LLMが外部関数の呼び出しを要求し、結果を受け取ってから回答を続ける仕組み）と呼ばれる一般的な設計である。ここでの外部関数は`get_order_status`ひとつで、`tools.ts`がGraphQLの`OrderStatus`クエリをfetchで叩く。fetchの自動計装（undici instrumentation）が第03章の伝播規約どおり`traceparent`ヘッダーを付けるため、commerce-assistantとcommerce-api（第05章既出）という別プロセス・別言語をまたいでも1本のトレースに連なる。
 
@@ -12,13 +23,13 @@
 
 ## 2. Fake Providerで構造を先に学ぶ
 
-`LLM_PROVIDER`（`.env.example`）は`fake`（既定）と`openai`のどちらかを取る。`fake`は`FakeProvider`——質問文中のUUIDの有無でツール呼び出しの要否を決め、ツール結果をそのまま定型文へ当てはめるだけの決定的な実装である。決定的（同じ入力に常に同じ出力を返す性質）であることは、テストが再現可能・無料・ネットワーク不要であることを意味する。しかもトレース構造・masking（本文中の機微情報を伏字へ置き換える処理。次節で扱う）・スコアの仕組みは本物のproviderとまったく同じ`Provider`インターフェースの上に成り立つため、「LLMアプリの観測がどんな形をしているか」をAPIキー取得や課金の心配から切り離して学べる——M12がfakeから始める理由である。
+`LLM_PROVIDER`（`.env.example`）は`fake`（既定）と`openai`のどちらかを取る。`fake`は`FakeProvider`という決定的な実装である。決定的とは、同じ入力に常に同じ出力を返す性質を指す。`FakeProvider`は質問文中のUUIDの有無でツール呼び出しの要否を決め、ツール結果をそのまま定型文へ当てはめるだけなので、テストを何度実行しても同じ結果になる。外部のLLMを呼ばないため、ネットワークもAPIキーも要らず、費用もかからない。しかも、トレース構造・masking（本文中の機微情報を伏字へ置き換える処理。次節で扱う）・スコアの仕組みは、本物のproviderとまったく同じ`Provider`インターフェースの上に成り立つ。そのため「LLMアプリの観測がどんな形をしているか」を、APIキーの取得や課金の心配から切り離して学べる。これがM12をfakeから始める理由である。
 
 `openai`は`OpenAIProvider`で、OpenAIのResponses API（対話とtool callingを1つのエンドポイントで扱うAPI、`/v1/responses`）を叩く。モデル名は`OPENAI_MODEL`（既定`gpt-5-mini`）で指定し、コードにハードコードしない——モデル名は改廃が頻繁なため環境変数で差し替えられる設計にしてある。
 
 ## 3. Langfuse: LLM固有の観測層
 
-第06章の三本柱は「どこで時間とエラーが起きたか」を扱うが、LLM呼び出しには別の軸がある——どのmodelを使い、何トークン消費し、そこから見積もられるコストはいくらで、どのprompt version（プロンプト——LLMへの指示文——の版）で、回答の質はどうだったか。これらはJaegerの語彙になく、Langfuse（LLM専用の観測基盤）が扱う。
+第06章の三本柱は「どこで時間とエラーが起きたか」を扱うが、LLM呼び出しには別の軸がある——どのmodelを使い、何トークン消費し、そこから見積もられるコストはいくらか。どの版のプロンプト（LLMへの指示文）を使い、回答の質はどうだったか。プロンプトの版はprompt versionと呼ぶ。これらはJaegerの語彙になく、Langfuse（LLM専用の観測基盤）が扱う。
 
 `recorder.ts`は`support.answer`のOTel Trace ID（`span.spanContext().traceId`）をそのままLangfuseの`trace`のidとして使う。だからJaegerとLangfuseは同じIDで行き来でき、汎用APMとLLM観測が別々の孤島になる事態を避けられる——両者は代替ではなく補完である。Langfuse側では`llm.generate`ごとに`generation`としてmodel・トークン数（`usage`）・`prompt_version`（metadataに記録。fakeは`fake-v1`、openaiは`support-answer-v1`）が残り、Langfuseがトークン数からコストをUSDで算出する。
 
