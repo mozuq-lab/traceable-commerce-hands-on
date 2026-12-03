@@ -12,9 +12,9 @@ OTelが標準化しているのは最初の3段——計装API（span/メトリ�
 
 ## 2. 実証: Collector設定だけで送信先を二重化する
 
-このリポジトリには`infra/otel-collector.yaml`（通常構成）と`infra/otel-collector-plus.yaml`（`make up-plus`用）の2つのCollector設定がある。両者を比較すると、差分は`otlp/tempo`というexporterの追加と、tracesパイプラインのexporterリストへその1行を加えたことだけであり、receiver（`otlp`）もアプリ側の設定も一切変わらない。
+このリポジトリには`infra/otel-collector.yaml`（通常構成）と`infra/otel-collector-plus.yaml`（`make up-plus`用）の2つのCollector設定がある。両者を比較すると、トレースに関する差分は`otlp_grpc/tempo`というexporterの追加と、tracesパイプラインのexporterリストへその1語を加えたことだけであり、OTLPを受けるreceiver（`otlp`）もアプリ側の設定も一切変わらない。plus側にはもう1つ、各サービスが`.run/*.log`へ書いているJSONログを`file_log` receiverで読み取り、`otlp_http/loki` exporterでLokiへ送るlogsパイプラインも足してある。こちらもアプリには手を入れていない。送り先どころか扱うシグナルの種類を増やす場合でも、変更はCollector側で完結するということである。
 
-`make up-plus`は`up-core`をベースに、`EXTRA_COMPOSE_SERVICES`へ`tempo prometheus grafana`を、`COLLECTOR_CONFIG_PATH`へ`/etc/otel-collector-plus.yaml`を差し込んで起動するだけのターゲットである（Makefile）。これでダッシュボードを操作すると、同一のTrace IDのトレースが Jaeger（`http://localhost:16686`）と Grafana → Explore → Tempo（`http://localhost:3001`）の両方に同じspan数で現れる（`docs/labs/m11-tempo-grafana.md`で実測）。アプリ（`services/`・`apps/`）のコードや環境変数に差分はゼロである。
+`make up-plus`は`up-core`をベースに、`EXTRA_COMPOSE_SERVICES`へ`tempo loki prometheus grafana`を、`COLLECTOR_CONFIG_PATH`へ`/etc/otel-collector-plus.yaml`を差し込んで起動するだけのターゲットである（Makefile）。これでダッシュボードを操作すると、同一のTrace IDのトレースが Jaeger（`http://localhost:16686`）と Grafana → Explore → Tempo（`http://localhost:3001`）の両方に同じspan数で現れる（`docs/labs/m11-tempo-grafana.md`で実測）。アプリ（`services/`・`apps/`）のコードや環境変数に差分はゼロである。
 
 この「エクスポート先の追加・変更はアプリのリリースなしでCollector側だけで完結する」という事実こそがロックイン回避の実利である。理由は単純で、アプリはOTLPという共通の出口にしか依存しておらず、Collectorの向こう側で何本ファンアウトしようと知る必要がないからである。
 
@@ -22,7 +22,7 @@ OTelが標準化しているのは最初の3段——計装API（span/メトリ�
 
 「OTelを使えばロックインゼロ」は不正確である。JaegerとTempoの両方が同じトレースを持っていても、検索の仕方は別物である。TempoはTraceQL（Tempo固有のトレース検索クエリ言語。例: `{resource.service.name="commerce-api"}`）を使い、PrometheusはPromQL（Prometheus固有の時系列クエリ言語。例: `rate(commerce_orders_created_total[5m])`）を使う。Jaegerの検索UIはどちらとも異なる独自画面である。
 
-したがってダッシュボード定義・アラートルール・保存ポリシーはバックエンドごとに作り直しになる。正確な理解は「ロックインが消える」ではなく、**「ロックインが計装からUI・クエリ資産へ移動し、狭くなる」**である。移行コストがゼロになるわけではないが、影響範囲がアプリのリリースサイクルから運用ダッシュボードの作り直しへと縮小する点に価値がある。
+LokiのログもLogQL（例: `{service_name="commerce-api"} | json`）という別の言語で検索する。トレースからログへ、ログからトレースへと画面を行き来するリンクも、OTelではなくGrafanaのデータソース設定（`infra/grafana/provisioning/datasources/datasources.yaml`）に書かれている。したがってダッシュボード定義・アラートルール・保存ポリシー・シグナル間のリンク設定はバックエンドごとに作り直しになる。正確な理解は「ロックインが消える」ではなく、**「ロックインが計装からUI・クエリ資産へ移動し、狭くなる」**である。移行コストがゼロになるわけではないが、影響範囲がアプリのリリースサイクルから運用ダッシュボードの作り直しへと縮小する点に価値がある。
 
 ## 4. クラウド版の同じ構図: M14（AWS）
 

@@ -108,8 +108,9 @@ test-e2e:
 	cd $(E2E_DIR) && npx playwright test
 
 # Optional observability-plus stack (M11): same OTLP input fanned out to
-# Jaeger AND Tempo, with Grafana (:3001) and Prometheus (:9090) on top.
-up-plus: EXTRA_COMPOSE_SERVICES := tempo prometheus grafana
+# Jaeger AND Tempo, the services' .run/*.log shipped to Loki, with Grafana
+# (:3001) and Prometheus (:9090) on top.
+up-plus: EXTRA_COMPOSE_SERVICES := tempo loki prometheus grafana
 up-plus: COLLECTOR_CONFIG_PATH := /etc/otel-collector-plus.yaml
 up-plus: up-core
 
@@ -138,21 +139,37 @@ up-async:
 	$(MAKE) up-core
 	cd $(WORKER_DIR) && go build -o ../../$(RUN_DIR)/worker ./cmd/worker
 	( $(WITH_ENV) \
-	  ./$(RUN_DIR)/worker > $(RUN_DIR)/worker.log 2>&1 & echo $$! > $(RUN_DIR)/worker.pid )
+	  ./$(RUN_DIR)/worker $(call log_to,worker) & echo $$! > $(RUN_DIR)/worker.pid )
 	@echo "waiting for worker to start..."
 	@sleep 2
 
+# $(call log_to,NAME) sends a service's stdout+stderr to .run/NAME.log like
+# `> .run/NAME.log 2>&1` did (the file starts empty), except that awk reopens
+# and closes the file for every line. Docker Desktop only shows a host file's
+# new content inside a bind mount once the writer closes it, so a service
+# holding its log open would look frozen to the collector's file_log receiver
+# (M11 Loki pipeline, compose.yaml). The redirection is performed inside the
+# backgrounded process, so $! is still the service itself and `make down`
+# kills it as before; awk exits when the service's output closes. awk is
+# exec'd (no wrapper shell) with stdout on /dev/null, so nothing keeps make's
+# output open: a piped `make up-core | tee …` would otherwise not finish
+# until the services stop.
+log_to = > >(exec awk -v f='$(RUN_DIR)/$(1).log' 'BEGIN { printf "" > f; close(f) } { print >> f; close(f) }' > /dev/null 2>&1) 2>&1
+
+# .run is created BEFORE compose: the collector bind-mounts it (compose.yaml),
+# and a missing host directory would otherwise be created by Docker — owned
+# by root on Linux, which then breaks `make down`'s rm -rf.
 up-core:
-	COLLECTOR_CONFIG_PATH=$(COLLECTOR_CONFIG_PATH) docker compose up -d postgres otel-collector jaeger $(EXTRA_COMPOSE_SERVICES)
 	mkdir -p $(RUN_DIR)
+	COLLECTOR_CONFIG_PATH=$(COLLECTOR_CONFIG_PATH) docker compose up -d postgres otel-collector jaeger $(EXTRA_COMPOSE_SERVICES)
 	cd $(API_DIR) && go build -o ../../$(RUN_DIR)/api ./cmd/api
 	cd $(INVENTORY_DIR) && go build -o ../../$(RUN_DIR)/inventory ./cmd/inventory
 	( $(WITH_ENV) \
-	  ./$(RUN_DIR)/inventory > $(RUN_DIR)/inventory.log 2>&1 & echo $$! > $(RUN_DIR)/inventory.pid )
+	  ./$(RUN_DIR)/inventory $(call log_to,inventory) & echo $$! > $(RUN_DIR)/inventory.pid )
 	( $(WITH_ENV) \
-	  ./$(RUN_DIR)/api > $(RUN_DIR)/api.log 2>&1 & echo $$! > $(RUN_DIR)/api.pid )
+	  ./$(RUN_DIR)/api $(call log_to,api) & echo $$! > $(RUN_DIR)/api.pid )
 	( $(WITH_ENV) \
-	  $(ASSISTANT_DIR)/node_modules/.bin/tsx $(ASSISTANT_DIR)/src/index.ts > $(RUN_DIR)/assistant.log 2>&1 & echo $$! > $(RUN_DIR)/assistant.pid )
+	  $(ASSISTANT_DIR)/node_modules/.bin/tsx $(ASSISTANT_DIR)/src/index.ts $(call log_to,assistant) & echo $$! > $(RUN_DIR)/assistant.pid )
 	( $(WITH_ENV) \
 	  $(WEB_DIR)/node_modules/.bin/next dev $(WEB_DIR) > $(RUN_DIR)/web.log 2>&1 & echo $$! > $(RUN_DIR)/web.pid )
 	@echo "waiting for services to start..."

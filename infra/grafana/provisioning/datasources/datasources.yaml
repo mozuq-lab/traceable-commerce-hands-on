@@ -1,12 +1,56 @@
 apiVersion: 1
 
+# Fixed uids let the datasources reference each other: the links between
+# traces, logs and metrics below are Grafana-side wiring, not something the
+# apps or the OTel Collector know about. A literal "$" in a provisioning file
+# is written "$$" because Grafana expands environment variables here.
 datasources:
   - name: Tempo
+    uid: tempo
     type: tempo
     access: proxy
     url: http://tempo:3200
     isDefault: true
+    jsonData:
+      # Span → logs: "Logs for this span" queries Loki for lines carrying the
+      # same trace ID, scoped to the span's service.name.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        filterByTraceID: true
+        tags:
+          - key: service.name
+            value: service_name
+      # Service Graph tab: reads the traces_service_graph_* series that
+      # Tempo's metrics-generator remote-writes into Prometheus.
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true
+
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090
+    jsonData:
+      # Metric → trace: exemplar points on traces_spanmetrics_* latency
+      # graphs open the sampled trace in Tempo.
+      exemplarTraceIdDestinations:
+        - name: traceID
+          datasourceUid: tempo
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      # Log → trace: the trace_id structured metadata becomes a Tempo link.
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: "$${__value.raw}"

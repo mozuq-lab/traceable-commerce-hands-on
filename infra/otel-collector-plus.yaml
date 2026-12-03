@@ -1,6 +1,10 @@
 # Collector variant for the observability-plus profile (M11): the SAME OTLP
 # input fans out to Jaeger AND Tempo. Only this file differs from the core
 # setup — no application code or SDK configuration changes.
+#
+# It also ships the services' logs to Loki without touching the apps either:
+# the file_log receiver tails the JSON lines they already write under .run/
+# (M10), mounted read-only at /var/log/lab by compose.yaml.
 receivers:
   otlp:
     protocols:
@@ -8,19 +12,60 @@ receivers:
         endpoint: 0.0.0.0:4317
       http:
         endpoint: 0.0.0.0:4318
+  file_log:
+    include:
+      - /var/log/lab/api.log
+      - /var/log/lab/inventory.log
+      - /var/log/lab/assistant.log
+      - /var/log/lab/worker.log
+    # The collector starts before the services, so nothing is skipped.
+    start_at: beginning
+    operators:
+      # Non-JSON lines (e.g. a Go panic trace) pass through as plain text.
+      - type: json_parser
+        if: 'body matches "^\\s*\\{"'
+      - type: time_parser
+        if: 'attributes.time != nil'
+        parse_from: attributes.time
+        layout_type: gotime
+        layout: "2006-01-02T15:04:05.999999999Z07:00"
+      - type: severity_parser
+        if: 'attributes.level != nil'
+        parse_from: attributes.level
+      # Promotes the slog trace_id/span_id fields to the log record's own
+      # trace context, which Loki stores as the trace_id/span_id structured
+      # metadata that Grafana's trace↔logs links rely on.
+      - type: trace_parser
+        if: 'attributes.trace_id != nil'
+        trace_id:
+          parse_from: attributes.trace_id
+        span_id:
+          parse_from: attributes.span_id
+      # service.name becomes a resource attribute, i.e. Loki's service_name
+      # stream label; lines without one fall back to the file name.
+      - type: move
+        if: 'attributes["service.name"] != nil'
+        from: attributes["service.name"]
+        to: resource["service.name"]
+      - type: add
+        if: 'resource["service.name"] == nil'
+        field: resource["service.name"]
+        value: EXPR("commerce-" + trimSuffix(attributes["log.file.name"], ".log"))
 
 processors:
   batch: {}
 
 exporters:
-  otlp/jaeger:
+  otlp_grpc/jaeger:
     endpoint: jaeger:4317
     tls:
       insecure: true
-  otlp/tempo:
+  otlp_grpc/tempo:
     endpoint: tempo:4317
     tls:
       insecure: true
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
   prometheus:
     endpoint: 0.0.0.0:8889
   debug:
@@ -31,8 +76,12 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp/jaeger, otlp/tempo, debug]
+      exporters: [otlp_grpc/jaeger, otlp_grpc/tempo, debug]
     metrics:
       receivers: [otlp]
       processors: [batch]
       exporters: [prometheus]
+    logs:
+      receivers: [file_log]
+      processors: [batch]
+      exporters: [otlp_http/loki]

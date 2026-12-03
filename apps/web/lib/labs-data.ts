@@ -265,7 +265,7 @@ export const LABS: LabEntry[] = [
     goal:
       "アプリの業務コードを1行も変えずにCollectorの設定だけでトレースの送信先を変更できることを実測し、OpenTelemetryが標準化する範囲とバックエンド固有の範囲を区別する。",
     steps: [
-      "make up-plus で起動し、Tempo・Grafana・Prometheusを追加する",
+      "make up-plus で起動し、Tempo・Loki・Prometheus・Grafanaを追加する",
       "同じTrace IDをJaegerとGrafana→Explore→Tempoの両方で開いて比較する",
       "Grafana→Explore→PromQLでメトリクスを実行する",
       "make up-core に戻し、アプリコードの差分がゼロであることを確認する",

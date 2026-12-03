@@ -1,4 +1,8 @@
-# Grafana Tempo, monolithic mode with local storage — enough for the lab.
+# Grafana Tempo 3.x in monolithic mode (-target=all, the default) with local
+# storage — enough for the lab. Tempo 3 dropped the 2.x ingester/compactor
+# blocks, so this file is not interchangeable with older checkpoints' Tempo.
+stream_over_http_enabled: true
+
 server:
   http_listen_port: 3200
 
@@ -9,14 +13,35 @@ distributor:
         grpc:
           endpoint: 0.0.0.0:4317
 
+# Derives metrics from the spans Tempo receives and remote-writes them to
+# Prometheus: service-graphs produces the traces_service_graph_* series that
+# Grafana's Service Graph view reads, span-metrics produces per-span RED
+# series (traces_spanmetrics_*) with trace IDs attached as exemplars. Without
+# this block those Grafana views stay empty.
+metrics_generator:
+  registry:
+    external_labels:
+      source: tempo
+  storage:
+    path: /var/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+        send_exemplars: true
+
 storage:
   trace:
     backend: local
-    local:
-      path: /var/tempo/traces
     wal:
       path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
 
-compactor:
-  compaction:
-    block_retention: 24h
+overrides:
+  defaults:
+    compaction:
+      block_retention: 24h
+    metrics_generator:
+      processors: [service-graphs, span-metrics]
+
+usage_report:
+  reporting_enabled: false

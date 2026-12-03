@@ -14,7 +14,7 @@
 ## 3. 手順
 
 1. `git diff checkpoint/m10 -- services/ apps/` を実行し、このマイルストーンでアプリコードに差分が**ない**ことを確認する（変更は `infra/` と `compose.yaml` / `Makefile` のみ）。
-2. `make down && make up-plus` で起動する（Tempo・Grafana・Prometheusが加わり、Collectorはfan-out設定 `infra/otel-collector-plus.yaml` で起動する）。
+2. `make down && make up-plus` で起動する（Tempo・Loki・Prometheus・Grafanaが加わり、Collectorはfan-out設定 `infra/otel-collector-plus.yaml` で起動する）。どのUIも `127.0.0.1` だけに公開しているので、`localhost` で開く。ログイン不要の管理画面を、同じネットワークにいる他人から開けないようにするためである。
 3. ダッシュボードを数回操作し、Trace IDを1つ控える。
 4. 同じTrace IDを **Jaeger**（`http://localhost:16686`）と **Grafana → Explore → Tempo**（`http://localhost:3001`）の両方で開き、同じスパンが見えることを確認する。
 5. Grafana → Explore → Prometheus で `rate(commerce_orders_created_total[5m])` などを実行してみる。
@@ -40,7 +40,7 @@ OpenTelemetryが標準化しているのは「計装API」「テレメトリー�
 ## 7. 追加課題（任意）
 
 - **アラートを作って発火させる**: ch06・ch09・`rca-template.md`が説く「再発防止策はアラート条件として書く」を、実際にGrafanaでアラートルールを作って体感する。手順（Grafanaのメニュー名はバージョンにより多少異なる）:
-  1. `make up-plus` が起動済みの状態で `http://localhost:3001` を開く（匿名Adminでログイン画面なしに入る構成 — `compose.yaml`の`GF_AUTH_ANONYMOUS_ENABLED`）。
+  1. `make up-plus` が起動済みの状態で `http://localhost:3001` を開く（匿名Adminでログイン画面なしに入る構成 — `compose.yaml`の`GF_AUTH_ANONYMOUS_ENABLED`）。誰でも管理者になれる設定なので、ポートを`127.0.0.1`だけに公開している手元の学習環境でしか使ってはいけない。
   2. 左メニュー Alerting → Alert rules → New alert rule へ進む。
   3. クエリのデータソースに **Prometheus** を明示的に選ぶ（Grafanaの既定データソースはTempo — `infra/grafana/provisioning/datasources/datasources.yaml`の`isDefault: true`）。クエリに次のPromQLを入力する:
 
@@ -63,8 +63,21 @@ OpenTelemetryが標準化しているのは「計装API」「テレメトリー�
   8. なぜ: 「注文失敗率が上がったら気づける」という再発防止策は、口で言うだけでは検証できない。しきい値・評価間隔・発火までの遅延という運用パラメータを実際に設定し、確定前の異常を示すPending状態まで自分の目で見ることで、ch06・ch09が説く「アラート条件として書く」の意味が具体的な運用感覚になる。
 
   注意: 作成したアラートルールはGrafanaコンテナ内の状態であり、`compose.yaml`のGrafanaサービスには専用の永続ボリュームが無い（マウントされているのは読み取り専用のプロビジョニング設定`./infra/grafana/provisioning`のみ）。そのため `make down` でコンテナが削除されると、作ったルールも一緒に失われる。
+- **Grafanaでトレース・ログ・メトリクスを行き来する**: M10では`grep`とJaegerを手で突き合わせた相関を、Grafana上のリンクでたどる。`make up-plus`の構成には、ログを集めるLokiと、シグナル間のリンク設定が最初から入っている。手順:
+  1. ダッシュボードの操作と注文作成を数回行い、Trace IDを1つ控える。ログとトレースは数秒で反映されるが、サービスグラフとspanのメトリクスはTempoが集計してPrometheusへ送るため、1分ほど遅れることがある。
+  2. Grafana → Explore → Tempo で控えたTrace IDを開き、トレース画面上部の **Logs for this trace** を押す。右側にLokiのペインが開き、同じTrace IDを持つログ行だけが表示される。
+  3. ログ行をクリックして詳細を開き、**Links** の `TraceID`（Tempo）を押すと、元のトレースへ戻れる。
+  4. Explore → Loki で `{service_name="commerce-api"} | json` を実行し、ログの各フィールドが列として読めることを確認する。`service_name`はラベルだが、`trace_id`はラベルではなく、行ごとの付加情報（structured metadata）として保存されている。ラベルの値の組合せごとにLokiのストリーム（索引の単位）が作られるため、リクエストごとに変わるIDをラベルにすると索引が爆発する。M10でメトリクスのラベルにIDを入れなかったのと同じ理由である。
+  5. Explore → Tempo で Query type を **Service Graph** にし、`user → commerce-api → commerce-inventory` のノードグラフと、操作ごとのRate・Duration表を見る（`commerce-inventory`は注文を作成した後に現れる）。Postgresはノードとして現れない。サービスグラフはclient spanとserver spanの組から辺を作るが、このリポジトリのDB処理のspan（`repository.*`・`inventory.reserve`）はINTERNAL spanだからである。
+  6. Explore → Prometheus で次のPromQLを実行し、クエリのOptionsで **Exemplars** をONにする。グラフ上に現れる点（exemplar）を押すと、その時間帯の実際のトレースへ飛べる。
+
+     ```
+     histogram_quantile(0.95, sum by (le, span_name) (rate(traces_spanmetrics_latency_bucket{service="commerce-api"}[5m])))
+     ```
+
+  7. なぜ: ログの`trace_id`は、M10のslogハンドラーが書いたものをそのまま使っている。アプリのコードは変えておらず、Collectorの`file_log` receiverが`.run/*.log`を読んでLokiへ送っているだけである（`infra/otel-collector-plus.yaml`）。一方、トレース→ログ・ログ→トレース・メトリクス→トレースの各リンクは、Grafanaのデータソース設定（`infra/grafana/provisioning/datasources/datasources.yaml`）が作っている。サービスグラフとspanのメトリクスは、Tempoのmetrics-generator（`infra/tempo/tempo.yaml`）が作っている。つまり、相関の材料であるIDはOTelとアプリの側にあり、相関をたどる画面はバックエンドの側にある。後者は移行先で作り直す資産であり、本演習の「ロックインの範囲」に含まれる。
 - `infra/otel-collector-plus.yaml` からJaeger exporterを外し、Tempoだけに送る構成を試して戻す。
 - TraceQLで `{span.app.scenario="db_slow"}` のような属性検索を書いてみる。
 - CollectorにJaeger/Tempo以外（例: `file` exporter）を足すには何行必要か見積もる。
 
-詰まった場合は `git checkout checkpoint/m11` でこのマイルストーン完了時点へ戻れる。
+詰まった場合は `git checkout checkpoint/m11` でこのマイルストーン完了時点へ戻れる。ただし、チェックポイントの時点の構成にはLokiとシグナル間のリンク設定がなく、各イメージのバージョンも古い（追加課題の「Grafanaでトレース・ログ・メトリクスを行き来する」は`main`の構成が前提）。

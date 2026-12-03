@@ -19,6 +19,8 @@ make smoke       # ヘルスエンドポイントとJaeger UIの応答を確認�
 make down        # すべて停止する
 ```
 
+Docker Composeで起動するコンテナ（Postgres・Collector・Jaeger、`make up-plus`のTempo・Loki・Prometheus・Grafanaなど）のポートは、`127.0.0.1`だけに公開している。認証のない管理画面（Grafanaは誰でも管理者として入れる設定）を、同じネットワークにいる他人から開けないようにするためである。別のマシンのブラウザから開きたい場合はSSHのポートフォワードを使う（`docs/troubleshooting.md` 15番）。
+
 その他のコマンド: `make generate`、`make fmt`、`make lint`、`make test`、`make test-integration`、`make test-e2e`。コマンド全体の一覧は `AGENTS.md` を参照。
 
 `make test-e2e` は起動中のスタックに対してPlaywrightを実行する。先に `make migrate-up && make seed` のうえ `make up-core` でスタックを起動しておくこと。
@@ -32,7 +34,7 @@ services/inventory/   Goの在庫サービス（gRPC。M8以降 up-core に参�
 services/worker/      Goの非同期worker（SQS consumer。up-async で参加。x2用Lambdaエントリポイント含む）
 services/assistant/   TypeScriptのAIサポートアシスタント（既定はfake provider。:8082）
 proto/                Protobufコントラクトと生成済みgRPCコード
-infra/                OTel Collector・Tempo・Grafana・Prometheusの設定。infra/aws/ はTerraform（M14・x2）
+infra/                OTel Collector・Tempo・Loki・Grafana・Prometheusの設定。infra/aws/ はTerraform（M14・x2）
 tests/e2e/            PlaywrightのE2Eテスト
 docs/                 計画・アーキテクチャ決定・教材テキスト（docs/text/）・演習書（docs/labs/）
 scripts/              スモークテストとデモスクリプト

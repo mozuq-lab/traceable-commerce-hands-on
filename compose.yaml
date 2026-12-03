@@ -1,10 +1,10 @@
-# Every published port binds to 127.0.0.1 only: the lab UIs have no login and
-# the demo database uses fixed credentials, so none of them may be reachable
-# from other machines on the same network. The services that run as local
-# processes reach them via localhost as before.
+# Every published port binds to 127.0.0.1 only: the lab UIs have no login
+# (Grafana runs as anonymous Admin, Jaeger/Prometheus/Tempo/Loki have no auth)
+# and must not be reachable from other machines on the same network. The
+# services that run as local processes reach them via localhost as before.
 services:
   postgres:
-    image: postgres:16.4
+    image: postgres:16.16
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-commerce}
@@ -21,7 +21,7 @@ services:
       retries: 10
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.112.0
+    image: otel/opentelemetry-collector-contrib:0.166.0
     restart: unless-stopped
     # COLLECTOR_CONFIG_PATH switches to the fan-out config (M11) without any
     # application change — that is the whole point of the exercise.
@@ -29,6 +29,9 @@ services:
     volumes:
       - ./infra/otel-collector.yaml:/etc/otel-collector.yaml:ro
       - ./infra/otel-collector-plus.yaml:/etc/otel-collector-plus.yaml:ro
+      # The services' JSON logs (make up-core writes them to .run/*.log). Only
+      # the fan-out config reads them, to ship them to Loki (M11).
+      - ./.run:/var/log/lab:ro
     ports:
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"
@@ -37,36 +40,56 @@ services:
       - jaeger
 
   jaeger:
-    image: jaegertracing/all-in-one:1.62.0
+    # Jaeger v2 (built on the OTel Collector); its all-in-one default config
+    # accepts OTLP on 4317/4318 and keeps traces in memory.
+    image: jaegertracing/jaeger:2.23.0
     restart: unless-stopped
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
     ports:
       - "127.0.0.1:16686:16686"
 
-  # --- observability-plus profile (M11): Tempo + Grafana + Prometheus ---
+  # --- observability-plus profile (M11): Tempo + Loki + Prometheus + Grafana ---
+  # These backends keep their data inside the container (no named volume), like
+  # Jaeger: `make down` starts the next session from an empty store, and older
+  # checkpoints' Tempo 2.x never trips over blocks written by Tempo 3.
   tempo:
-    image: grafana/tempo:2.6.1
+    image: grafana/tempo:3.1.1
     profiles: ["observability-plus"]
     restart: unless-stopped
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
       - ./infra/tempo/tempo.yaml:/etc/tempo.yaml:ro
-      - tempo-data:/var/tempo
     ports:
       - "127.0.0.1:3200:3200"
 
-  prometheus:
-    image: prom/prometheus:v2.54.1
+  loki:
+    image: grafana/loki:3.7.11
     profiles: ["observability-plus"]
     restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./infra/loki/loki.yaml:/etc/loki/loki.yaml:ro
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: ["observability-plus"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Tempo's metrics-generator pushes the service-graph and span metrics
+      # here (infra/tempo/tempo.yaml) instead of being scraped.
+      - --web.enable-remote-write-receiver
+      # Keeps the trace IDs (exemplars) attached to those samples.
+      - --enable-feature=exemplar-storage
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "127.0.0.1:9090:9090"
 
   grafana:
-    image: grafana/grafana:11.3.0
+    image: grafana/grafana:13.3.2
     profiles: ["observability-plus"]
     restart: unless-stopped
     environment:
@@ -75,6 +98,7 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
@@ -82,6 +106,7 @@ services:
       - "127.0.0.1:3001:3000"
     depends_on:
       - tempo
+      - loki
       - prometheus
 
   # --- async profile (x1 lab): SQS-compatible queue for order-created
@@ -97,4 +122,3 @@ services:
 
 volumes:
   postgres-data:
-  tempo-data:

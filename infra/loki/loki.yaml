@@ -1,0 +1,44 @@
+# Grafana Loki 3.x as a single binary with local filesystem storage — enough
+# for the lab (observability-plus profile, M11). Logs arrive from the OTel
+# Collector over OTLP (http://loki:3100/otlp); see infra/otel-collector-plus.yaml.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # OTLP log attributes (trace_id, span_id and the parsed JSON fields) are
+  # kept as structured metadata: per-line key/values that are NOT index
+  # labels, so a high-cardinality value like trace_id never multiplies streams.
+  allow_structured_metadata: true
+  # Backs the log-volume histogram in Grafana's Explore and Logs Drilldown.
+  volume_enabled: true
+
+pattern_ingester:
+  # Backs the "Patterns" tab of Grafana's Logs Drilldown.
+  enabled: true
+
+analytics:
+  reporting_enabled: false
